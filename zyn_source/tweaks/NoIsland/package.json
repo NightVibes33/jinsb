@@ -1,11 +1,17 @@
 {
   "id": "com.nightvibes33.noisland",
   "name": "NoIsland",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "ZYN",
   "section": "System",
-  "description": "Hides the Dynamic Island on iOS 27 until the next respring.",
+  "description": "Hides the Dynamic Island windows, pill, and curtain on iOS 27 until the next respring.",
   "prefs": [
+    {
+      "key": "hideWindow",
+      "title": "Hide Dynamic Island windows (recommended)",
+      "kind": "switch",
+      "default": true
+    },
     {
       "key": "hideContainer",
       "title": "Hide Dynamic Island pill & Live Activities",
@@ -19,12 +25,6 @@
       "default": true
     },
     {
-      "key": "hideWindow",
-      "title": "Hide full aperture window (aggressive)",
-      "kind": "switch",
-      "default": false
-    },
-    {
       "key": "restoreOnSwitchOff",
       "title": "Restore immediately when switched off",
       "kind": "switch",
@@ -32,7 +32,7 @@
     },
     {
       "kind": "note",
-      "title": "Changes stay in SpringBoard memory only (no whenGone restore). Respring to bring the Dynamic Island back to normal."
+      "title": "Changes stay in SpringBoard memory only (no whenGone restore). Respring to return the Dynamic Island to normal."
     }
   ]
 }

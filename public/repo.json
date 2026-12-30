@@ -5,12 +5,12 @@
   {
    "id": "com.nightvibes33.noisland",
    "name": "NoIsland",
-   "version": "1.0.1",
+   "version": "1.0.2",
    "author": "ZYN",
-   "description": "Hides the Dynamic Island on iOS 27 until the next respring.",
+   "description": "Hides the Dynamic Island windows, pill, and curtain on iOS 27 until the next respring.",
    "section": "System",
-   "file": "packages/com.nightvibes33.noisland-1.0.1.json",
-   "sha256": "4e4f26e59b93f56972d3224ce041a86805c9bf63b495e6d81960c2683f3fb80a",
+   "file": "packages/com.nightvibes33.noisland-1.0.2.json",
+   "sha256": "6f6ee6a0ac1606dabba7ae25b472671b6388d5021cfd8054bacacb3662231a97",
    "icon": "icons/com.nightvibes33.noisland.png"
   }
  ],
