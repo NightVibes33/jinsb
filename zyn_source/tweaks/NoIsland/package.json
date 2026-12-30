@@ -1,10 +1,10 @@
 {
   "id": "com.nightvibes33.noisland",
-  "name": "NoIsland",
-  "version": "1.0.2",
+  "name": "NoIslandActivities 🏝️",
+  "version": "1.0.3",
   "author": "ZYN",
   "section": "System",
-  "description": "Hides the Dynamic Island windows, pill, and curtain on iOS 27 until the next respring.",
+  "description": "Disables Dynamic Island Live Activities and expanding Island pop-ups on iOS 27 until the next respring.",
   "prefs": [
     {
       "key": "hideWindow",
@@ -32,7 +32,7 @@
     },
     {
       "kind": "note",
-      "title": "Changes stay in SpringBoard memory only (no whenGone restore). Respring to return the Dynamic Island to normal."
+      "title": "Disables Dynamic Island activities & pop-ups in SpringBoard memory only. Respring to restore normal behavior."
     }
   ]
 }

@@ -4,13 +4,13 @@
  "packages": [
   {
    "id": "com.nightvibes33.noisland",
-   "name": "NoIsland",
-   "version": "1.0.2",
+   "name": "NoIslandActivities 🏝️",
+   "version": "1.0.3",
    "author": "ZYN",
-   "description": "Hides the Dynamic Island windows, pill, and curtain on iOS 27 until the next respring.",
+   "description": "Disables Dynamic Island Live Activities and expanding Island pop-ups on iOS 27 until the next respring.",
    "section": "System",
-   "file": "packages/com.nightvibes33.noisland-1.0.2.json",
-   "sha256": "6f6ee6a0ac1606dabba7ae25b472671b6388d5021cfd8054bacacb3662231a97",
+   "file": "packages/com.nightvibes33.noisland-1.0.3.json",
+   "sha256": "f574a01493fa3144764ea24a8a329e7232908dbb2a36f63c5e8928d1ae8d2e1c",
    "icon": "icons/com.nightvibes33.noisland.png"
   }
  ],
