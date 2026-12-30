@@ -5,12 +5,12 @@
   {
    "id": "com.nightvibes33.noisland",
    "name": "NoIslandActivities 🏝️",
-   "version": "1.0.3",
+   "version": "1.0.4",
    "author": "ZYN",
    "description": "Disables Dynamic Island Live Activities and expanding Island pop-ups on iOS 27 until the next respring.",
    "section": "System",
-   "file": "packages/com.nightvibes33.noisland-1.0.3.json",
-   "sha256": "f574a01493fa3144764ea24a8a329e7232908dbb2a36f63c5e8928d1ae8d2e1c",
+   "file": "packages/com.nightvibes33.noisland-1.0.4.json",
+   "sha256": "28c902016e395c2031809607bea5e0df95428cfa9cd4532004d12b51df18a7a8",
    "icon": "icons/com.nightvibes33.noisland.png"
   }
  ],
