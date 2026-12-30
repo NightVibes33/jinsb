@@ -1,8 +1,8 @@
 {
  "id": "com.nightvibes33.noisland",
  "name": "NoIsland",
- "version": "1.0.0",
- "author": "NightVibes33",
+ "version": "1.0.1",
+ "author": "ZYN",
  "description": "Hides the Dynamic Island on iOS 27 until the next respring.",
  "section": "System",
  "prefs": [
