@@ -4,7 +4,7 @@
 // MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.5";
+  var VER = "1.0.6";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -14,6 +14,7 @@
   var activeWindow = null;
   var activeHandlers = {};
   var nextTag = TAG_BASE;
+  var lastTapMs = 0;
 
   function safe(fn, fb) {
     try {
@@ -296,27 +297,12 @@
     }, false);
   }
 
-  function dirSizeBytes(path) {
+  function dirItemCount(path) {
     if (!path) return 0;
     return safe(function () {
       var fm = cls("NSFileManager").defaultManager();
-      if (!fm.fileExistsAtPath_(path)) return 0;
-      var subpaths = fm.subpathsAtPath_(path);
-      if (!subpaths) return 0;
-      var count = arrLen(subpaths);
-      if (count > 2500) count = 2500;
-      var total = 0;
-      for (var i = 0; i < count; i++) {
-        var rel = strVal(arrAt(subpaths, i));
-        if (!rel) continue;
-        var full = path + "/" + rel;
-        var attrs = fm.attributesOfItemAtPath_error_(full, null);
-        if (attrs) {
-          var fsize = dictGet(attrs, "NSFileSize");
-          if (fsize) total += numVal(fsize);
-        }
-      }
-      return total;
+      var items = fm.contentsOfDirectoryAtPath_error_(path, null);
+      return arrLen(items);
     }, 0);
   }
 
@@ -413,15 +399,12 @@
 
     var isSystemApp = !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
 
-    // Cache size & data size
-    var cacheBytes = 0;
+    // Fast cache item count & dynamic disk usage (instant over IPC)
+    var cacheItems = 0;
     if (dataPath) {
-      cacheBytes = dirSizeBytes(dataPath + "/Library/Caches") + dirSizeBytes(dataPath + "/tmp");
+      cacheItems = dirItemCount(dataPath + "/Library/Caches") + dirItemCount(dataPath + "/tmp");
     }
     var dataSizeBytes = dynamicBytes;
-    if (!dataSizeBytes && dataPath) {
-      dataSizeBytes = dirSizeBytes(dataPath + "/Library") + dirSizeBytes(dataPath + "/Documents") + dirSizeBytes(dataPath + "/tmp");
-    }
 
     // More Info (Info.plist + entitlements, mirrors ADAppData.m loadMoreInfo)
     var minimumOSVersion = "";
@@ -482,7 +465,7 @@
       appGroups: appGroups,
       staticBytes: staticBytes,
       dynamicBytes: dynamicBytes,
-      cacheBytes: cacheBytes,
+      cacheItems: cacheItems,
       dataSizeBytes: dataSizeBytes,
       badgeCount: getBadgeCount(sbApp),
       hasAppStoreApp: itemID > 0,
@@ -805,19 +788,20 @@
     });
 
     // 2. Clear Caches
-    addActionBarItem(1, "Clear\nCaches", formatBytes(data.cacheBytes), ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
+    var cacheDetail = data.cacheItems > 0 ? (data.cacheItems + " items") : "0 items";
+    addActionBarItem(1, "Clear\nCaches", cacheDetail, ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
       var n = 0;
       if (data.dataPath) {
         n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
         n += deleteContentsOfDir(data.dataPath + "/tmp");
       }
-      data.cacheBytes = 0;
-      dLbl.setText_("0 B");
+      data.cacheItems = 0;
+      dLbl.setText_("0 items");
       showToast("Cleared caches (" + n + " items)");
     });
 
     // 3. Clear App Data (2-tap confirm, disabled for system apps)
-    addActionBarItem(2, "Clear App\nData", formatBytes(data.dataSizeBytes), ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
+    addActionBarItem(2, "Clear App\nData", data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "Data", ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
       if (!clearDataConfirm) {
         clearDataConfirm = true;
         dLbl.setText_("Tap Again");
@@ -1102,6 +1086,9 @@
   if (cls("SBHIconViewApplicationShortcutsContextMenuProvider")) {
     hook("SBHIconViewApplicationShortcutsContextMenuProvider", "shouldActivateApplicationShortcutItem:atIndex:forIconView:", function (self, orig, item, idx, iconView) {
       if (enabled && isAppDataItem(item)) {
+        var now = Date.now();
+        if (now - lastTapMs < 500) return false;
+        lastTapMs = now;
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
         var preImg = getIconImage(iconView);
         log("[AppData] tapped shortcut for " + bid);
