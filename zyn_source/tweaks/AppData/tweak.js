@@ -4,7 +4,7 @@
 // MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.8";
+  var VER = "1.0.9";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -807,8 +807,8 @@
       showToast("Badge cleared");
     });
 
-    // 2. Clear Caches (detail loads right after sheet is visible, matching real AppData)
-    var cacheItemRef = addActionBarItem(1, "Clear\nCaches", data.dataPath ? "..." : "0", ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
+    // 2. Clear Caches
+    addActionBarItem(1, "Clear\nCaches", data.dataPath ? "Caches" : "0", ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
       var n = 0;
       if (data.dataPath) {
         n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
@@ -1059,15 +1059,7 @@
     win.setHidden_(false);
     log("[AppData] presented sheet for " + bid + " (" + sw + "x" + sh + ", scene=" + (scene ? "yes" : "no") + ")");
 
-    // Populate cache item count right after sheet is on screen
-    if (data.dataPath) {
-      after(0.05, function () {
-        if (!activeOverlay) return;
-        var cnt = dirItemCount(data.dataPath + "/Library/Caches") + dirItemCount(data.dataPath + "/tmp");
-        data.cacheItems = cnt;
-        safe(function () { cacheItemRef.detailLbl.setText_(cnt + " items"); });
-      });
-    }
+
   }
 
   // ---- Shortcut Item Builder (verified MilkyWay iOS 27.0.1 pattern) ----
@@ -1128,7 +1120,7 @@
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
         log("[AppData] tapped shortcut for " + bid);
         if (bid) {
-          after(0.08, function () { presentAppDataSheet(iconView, bid, null); });
+          presentAppDataSheet(iconView, bid, null);
         }
         return false;
       }
@@ -1144,7 +1136,7 @@
         var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
         log("[AppData] activated shortcut for " + targetBid);
         if (targetBid) {
-          after(0.08, function () { presentAppDataSheet(iconView, targetBid, null); });
+          presentAppDataSheet(iconView, targetBid, null);
         }
         return;
       }
