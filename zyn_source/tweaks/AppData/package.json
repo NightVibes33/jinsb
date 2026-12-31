@@ -1,20 +1,17 @@
 {
   "id": "com.nightvibes33.appdata",
   "name": "AppData",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "author": "ZYN",
-  "description": "Exact port of Fouad Raheb's AppData \u2014 full blurred bottom sheet with Manage actions (Update Badge, Clear Caches, Clear App Data, Reset Permissions, Offload App), More Info (versions, URL schemes, entitlements), Containers, and App Groups.",
+  "description": "iOS 27 Liquid Glass edition of Fouad Raheb's AppData — floating UIGlassEffect sheet (no blur) with Manage actions (Update Badge, Clear Caches, Clear App Data, Reset Permissions, Offload App), More Info (versions, URL schemes, entitlements), Containers, and App Groups.",
   "section": "Utilities",
   "prefs": [
     {
       "key": "theme",
-      "title": "Sheet Appearance",
+      "title": "Liquid Glass Style",
       "kind": "choice",
-      "options": [
-        "Dark",
-        "Light"
-      ],
-      "default": "Dark"
+      "options": ["Liquid Glass (Dark)", "Liquid Glass (Light)", "Clear Glass"],
+      "default": "Liquid Glass (Dark)"
     },
     {
       "key": "filza",

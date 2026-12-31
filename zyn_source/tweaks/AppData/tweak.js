@@ -1,21 +1,23 @@
-// AppData — Exact port of Fouad Raheb's real iOS AppData tweak for jinsb (iOS 27.0.1)
-// Long-press any app icon -> "AppData" to open the full blurred bottom sheet:
-// Header (58x58 icon, name, bundle ID, version — disk usage, App Store button),
-// MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
+// AppData — iOS 27 Liquid Glass edition of Fouad Raheb's AppData for jinsb (iOS 27.0.1)
+// Long-press any app icon -> "AppData" to open the floating Liquid Glass sheet (no UIBlurEffect):
+// Header (58x58 icon, name, bundle ID, version — disk usage, App Store + Close glass pills),
+// MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.9";
+  var VER = "1.1.0";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
 
   var enabled = true;
+  var sheetWindow = null;
+  var sheetHost = null;
   var activeOverlay = null;
-  var activeWindow = null;
   var activeHandlers = {};
   var nextTag = TAG_BASE;
   var lastTapMs = 0;
   var uiControlHooked = false;
+  var sheetGen = 0;
 
   function safe(fn, fb) {
     try {
@@ -154,7 +156,7 @@
     var cfg = null;
     if (ptSize && cls("UIImageSymbolConfiguration")) {
       cfg = safe(function () {
-        return cls("UIImageSymbolConfiguration").configurationWithPointSize_weight_(ptSize, 4);
+        return cls("UIImageSymbolConfiguration").configurationWithPointSize_weight_(ptSize, 5);
       }, null);
     }
     for (var i = 0; i < names.length; i++) {
@@ -171,6 +173,59 @@
     return null;
   }
 
+  function applyContinuousRadius(view, radius) {
+    var l = view.layer();
+    l.setCornerRadius_(radius);
+    safe(function () { l.setCornerCurve_("continuous"); });
+    view.setClipsToBounds_(true);
+  }
+
+  function setBorder(view, width, color) {
+    safe(function () {
+      var l = view.layer();
+      l.setBorderWidth_(width);
+      l.setBorderColor_(color.CGColor());
+    });
+  }
+
+  // ---- iOS 27 Liquid Glass Surface Builder (NO UIBlurEffect) ----
+  function makeLiquidGlassView(frame, radius, glassStyle, tintColor, fallbackBg, borderColor, interactive) {
+    var container = cls("UIView").alloc().initWithFrame_(frame);
+    applyContinuousRadius(container, radius);
+    var usedGlass = false;
+    safe(function () {
+      var GlassCls = cls("UIGlassEffect");
+      if (!GlassCls) return;
+      var eff = null;
+      if (hasSel(GlassCls, "effectWithStyle:")) {
+        eff = GlassCls.effectWithStyle_(glassStyle);
+      } else {
+        eff = GlassCls.alloc().init();
+      }
+      if (!eff) return;
+      if (interactive && hasSel(eff, "setInteractive:")) {
+        safe(function () { eff.setInteractive_(true); });
+      }
+      if (tintColor && hasSel(eff, "setTintColor:")) {
+        safe(function () { eff.setTintColor_(tintColor); });
+      }
+      var vev = cls("UIVisualEffectView").alloc().initWithEffect_(eff);
+      vev.setFrame_([0, 0, frame[2], frame[3]]);
+      applyContinuousRadius(vev, radius);
+      vev.setUserInteractionEnabled_(false);
+      container.setBackgroundColor_(rgba(0, 0, 0, 0));
+      container.addSubview_(vev);
+      usedGlass = true;
+    });
+    if (!usedGlass) {
+      container.setBackgroundColor_(fallbackBg);
+    }
+    if (borderColor) {
+      setBorder(container, 0.75, borderColor);
+    }
+    return container;
+  }
+
   function regTap(ctrl, fn) {
     var t = nextTag++;
     if (nextTag >= TAG_MAX) nextTag = TAG_BASE + 1;
@@ -180,39 +235,84 @@
     return t;
   }
 
-  // ---- Exact ADAppearance Palette ----
+  // ---- iOS 27 Liquid Glass Palette ----
   function getPalette() {
-    var themePref = strVal(pref("theme", "Dark"));
-    var isDark = themePref !== "Light";
-    if (isDark) {
+    var themePref = strVal(pref("theme", "Liquid Glass (Dark)"));
+    var isClear = themePref === "Clear Glass";
+    var isLight = themePref === "Liquid Glass (Light)" || themePref === "Light";
+
+    if (isClear) {
       return {
-        isDark: true,
-        blurStyle: 2, // UIBlurEffectStyleDark
-        sheetFallbackBg: rgba(0.11, 0.11, 0.12, 0.94),
-        primaryText: rgba(1, 1, 1, 1),
-        secondaryText: rgba(0.922, 0.922, 0.961, 0.6),
-        actionIconTint: rgba(0.557, 0.557, 0.577, 1),
-        headerText: rgba(0.557, 0.557, 0.577, 1),
-        separator: rgba(0.329, 0.329, 0.345, 0.6),
-        chevron: rgba(0.922, 0.922, 0.961, 0.3),
-        tintBlue: rgba(0.04, 0.52, 1.0, 1),
-        dangerRed: rgba(1.0, 0.27, 0.23, 1),
-        toastBg: rgba(0.18, 0.18, 0.2, 0.96)
+        mode: "clear",
+        glassStyle: 1, // UIGlassEffectStyleClear
+        sheetTint: rgba(0.08, 0.08, 0.11, 0.24),
+        sheetFallbackBg: rgba(0.08, 0.09, 0.12, 0.62),
+        sheetBorder: rgba(1, 1, 1, 0.34),
+        cardBg: rgba(1, 1, 1, 0.10),
+        cardBorder: rgba(1, 1, 1, 0.22),
+        wellBg: rgba(1, 1, 1, 0.14),
+        pillBg: rgba(1, 1, 1, 0.15),
+        grabber: rgba(1, 1, 1, 0.42),
+        primaryText: rgba(1, 1, 1, 0.98),
+        secondaryText: rgba(0.92, 0.93, 0.98, 0.74),
+        actionIconTint: rgba(1, 1, 1, 0.92),
+        headerText: rgba(0.92, 0.93, 0.98, 0.66),
+        separator: rgba(1, 1, 1, 0.16),
+        chevron: rgba(1, 1, 1, 0.42),
+        tintBlue: rgba(0.24, 0.68, 1.0, 1),
+        dangerRed: rgba(1.0, 0.36, 0.32, 1),
+        toastBg: rgba(0.10, 0.10, 0.14, 0.88),
+        scrim: rgba(0, 0, 0, 0.18)
       };
     }
+
+    if (isLight) {
+      return {
+        mode: "light",
+        glassStyle: 0, // UIGlassEffectStyleRegular
+        sheetTint: rgba(0.98, 0.98, 1.0, 0.42),
+        sheetFallbackBg: rgba(0.96, 0.97, 0.99, 0.82),
+        sheetBorder: rgba(1, 1, 1, 0.68),
+        cardBg: rgba(1, 1, 1, 0.38),
+        cardBorder: rgba(1, 1, 1, 0.58),
+        wellBg: rgba(0, 0, 0, 0.06),
+        pillBg: rgba(1, 1, 1, 0.52),
+        grabber: rgba(0, 0, 0, 0.24),
+        primaryText: rgba(0.05, 0.05, 0.07, 0.96),
+        secondaryText: rgba(0.18, 0.18, 0.22, 0.72),
+        actionIconTint: rgba(0.10, 0.10, 0.14, 0.86),
+        headerText: rgba(0.24, 0.24, 0.28, 0.68),
+        separator: rgba(0, 0, 0, 0.10),
+        chevron: rgba(0, 0, 0, 0.30),
+        tintBlue: rgba(0.0, 0.48, 1.0, 1),
+        dangerRed: rgba(0.92, 0.22, 0.18, 1),
+        toastBg: rgba(0.10, 0.10, 0.14, 0.90),
+        scrim: rgba(0, 0, 0, 0.16)
+      };
+    }
+
+    // Default: Liquid Glass (Dark)
     return {
-      isDark: false,
-      blurStyle: 12, // UIBlurEffectStyleSystemThinMaterialLight
-      sheetFallbackBg: rgba(0.96, 0.96, 0.97, 0.95),
-      primaryText: rgba(0, 0, 0, 1),
-      secondaryText: rgba(0.235, 0.235, 0.263, 0.75),
-      actionIconTint: rgba(0.235, 0.235, 0.263, 0.70),
-      headerText: rgba(0.39, 0.39, 0.39, 1),
-      separator: rgba(0.329, 0.329, 0.345, 0.45),
-      chevron: rgba(0.235, 0.235, 0.263, 0.3),
-      tintBlue: rgba(0.0, 0.48, 1.0, 1),
-      dangerRed: rgba(0.9, 0.2, 0.18, 1),
-      toastBg: rgba(0.12, 0.12, 0.14, 0.94)
+      mode: "dark",
+      glassStyle: 0, // UIGlassEffectStyleRegular
+      sheetTint: rgba(0.07, 0.07, 0.10, 0.48),
+      sheetFallbackBg: rgba(0.09, 0.09, 0.12, 0.78),
+      sheetBorder: rgba(1, 1, 1, 0.24),
+      cardBg: rgba(1, 1, 1, 0.08),
+      cardBorder: rgba(1, 1, 1, 0.16),
+      wellBg: rgba(1, 1, 1, 0.11),
+      pillBg: rgba(1, 1, 1, 0.13),
+      grabber: rgba(1, 1, 1, 0.34),
+      primaryText: rgba(1, 1, 1, 0.97),
+      secondaryText: rgba(0.92, 0.93, 0.97, 0.68),
+      actionIconTint: rgba(0.95, 0.96, 1.0, 0.88),
+      headerText: rgba(0.88, 0.90, 0.96, 0.58),
+      separator: rgba(1, 1, 1, 0.13),
+      chevron: rgba(1, 1, 1, 0.34),
+      tintBlue: rgba(0.16, 0.60, 1.0, 1),
+      dangerRed: rgba(1.0, 0.32, 0.28, 1),
+      toastBg: rgba(0.12, 0.12, 0.16, 0.92),
+      scrim: rgba(0, 0, 0, 0.22)
     };
   }
 
@@ -296,15 +396,6 @@
       }
       return false;
     }, false);
-  }
-
-  function dirItemCount(path) {
-    if (!path) return 0;
-    return safe(function () {
-      var fm = cls("NSFileManager").defaultManager();
-      var items = fm.contentsOfDirectoryAtPath_error_(path, null);
-      return arrLen(items);
-    }, 0);
   }
 
   function deleteContentsOfDir(path) {
@@ -410,7 +501,6 @@
       appGroups: appGroups,
       staticBytes: staticBytes,
       dynamicBytes: dynamicBytes,
-      cacheItems: -1,
       dataSizeBytes: dynamicBytes,
       badgeCount: getBadgeCount(sbApp),
       hasAppStoreApp: itemID > 0,
@@ -484,20 +574,7 @@
     };
   }
 
-  // ---- UI Builders (exact Fouad Raheb AppData layout) ----
-  function dismissSheet() {
-    if (activeOverlay) {
-      safe(function () { activeOverlay.removeFromSuperview(); });
-      activeOverlay = null;
-    }
-    if (activeWindow) {
-      safe(function () { activeWindow.setHidden_(true); });
-      safe(function () { activeWindow.setRootViewController_(null); });
-      activeWindow = null;
-    }
-    activeHandlers = {};
-  }
-
+  // ---- Persistent Single UIWindow (prevents dangling whenGone pointers & leaks) ----
   function getActiveWindowScene() {
     var app = safe(function () { return cls("UIApplication").sharedApplication(); }, null);
     if (!app) return null;
@@ -522,6 +599,44 @@
     return fallback;
   }
 
+  function ensureSheetWindow(sw, sh) {
+    if (sheetWindow && sheetHost) return true;
+    var scene = getActiveWindowScene();
+    var win = null;
+    if (scene) {
+      win = safe(function () { return cls("UIWindow").alloc().initWithWindowScene_(scene); }, null);
+    }
+    if (!win) {
+      win = cls("UIWindow").alloc().initWithFrame_([0, 0, sw, sh]);
+    }
+    if (!win) return false;
+    win.setFrame_([0, 0, sw, sh]);
+    win.setBackgroundColor_(rgba(0, 0, 0, 0));
+    win.setWindowLevel_(2005);
+    var vc = cls("UIViewController").alloc().init();
+    var host = vc.view();
+    host.setFrame_([0, 0, sw, sh]);
+    host.setBackgroundColor_(rgba(0, 0, 0, 0));
+    win.setRootViewController_(vc);
+    win.setHidden_(true);
+    whenGone(win, "setHidden:", 1);
+    sheetWindow = win;
+    sheetHost = host;
+    return true;
+  }
+
+  function dismissSheet() {
+    sheetGen++;
+    activeHandlers = {};
+    if (activeOverlay) {
+      safe(function () { activeOverlay.removeFromSuperview(); });
+      activeOverlay = null;
+    }
+    if (sheetWindow) {
+      safe(function () { sheetWindow.setHidden_(true); });
+    }
+  }
+
   function makeLabel(frame, text, fnt, col, align, lines, lineBreak) {
     var lbl = cls("UILabel").alloc().initWithFrame_(frame);
     lbl.setText_(text || "");
@@ -540,15 +655,35 @@
   }
 
   function makeChevron(x, y, pal) {
-    var img = symImage(["chevron.right"], 13);
+    var img = symImage(["chevron.right"], 12);
     if (img) {
       var iv = cls("UIImageView").alloc().initWithFrame_([x, y, 10, 14]);
       iv.setImage_(img);
       iv.setTintColor_(pal.chevron);
-      iv.setContentMode_(1); // ScaleAspectFit
+      iv.setContentMode_(1);
       return iv;
     }
     return makeLabel([x - 4, y - 3, 16, 20], "›", font(19, "reg"), pal.chevron, 2, 1);
+  }
+
+  function makeGlassCircleBtn(frame, symNames, fallbackText, pal, onTap) {
+    var wrap = cls("UIView").alloc().initWithFrame_(frame);
+    applyContinuousRadius(wrap, frame[2] / 2);
+    wrap.setBackgroundColor_(pal.pillBg);
+    setBorder(wrap, 0.6, pal.cardBorder);
+
+    var btn = cls("UIButton").alloc().initWithFrame_([0, 0, frame[2], frame[3]]);
+    var img = symImage(symNames, 15);
+    if (img) {
+      btn.setImage_forState_(img, 0);
+      btn.setTintColor_(pal.primaryText);
+    } else {
+      btn.setTitle_forState_(fallbackText, 0);
+      btn.setTitleColor_forState_(pal.primaryText, 0);
+    }
+    regTap(btn, onTap);
+    wrap.addSubview_(btn);
+    return wrap;
   }
 
   function ensureUIControlHook() {
@@ -559,7 +694,8 @@
         if (activeOverlay) {
           var t = safe(function () { return self.tag(); }, 0);
           if (t >= TAG_BASE && t < TAG_MAX && activeHandlers[t]) {
-            activeHandlers[t]();
+            var fn = activeHandlers[t];
+            fn();
             return;
           }
         }
@@ -579,6 +715,7 @@
 
   function presentAppDataSheetImpl(iconView, bid, preIconImg) {
     dismissSheet();
+    var myGen = sheetGen;
 
     var data = gatherAppData(iconView, bid);
     if (!data.iconImage && preIconImg) data.iconImage = preIconImg;
@@ -587,27 +724,10 @@
     var sw = device.width || 393;
     var sh = device.height || 852;
 
-    var scene = getActiveWindowScene();
-    var win = null;
-    if (scene) {
-      win = safe(function () { return cls("UIWindow").alloc().initWithWindowScene_(scene); }, null);
-    }
-    if (!win) {
-      win = cls("UIWindow").alloc().initWithFrame_([0, 0, sw, sh]);
-    }
-    win.setFrame_([0, 0, sw, sh]);
-    win.setBackgroundColor_(rgba(0, 0, 0, 0));
-    win.setWindowLevel_(2005);
-    var vc = cls("UIViewController").alloc().init();
-    var host = vc.view();
-    host.setFrame_([0, 0, sw, sh]);
-    host.setBackgroundColor_(rgba(0, 0, 0, 0));
-    win.setRootViewController_(vc);
-    activeWindow = win;
-    whenGone(win, "setHidden:", 1);
+    if (!ensureSheetWindow(sw, sh)) return;
 
     var overlay = cls("UIView").alloc().initWithFrame_([0, 0, sw, sh]);
-    overlay.setBackgroundColor_(rgba(0, 0, 0, 0.42));
+    overlay.setBackgroundColor_(pal.scrim);
     activeOverlay = overlay;
 
     // Backdrop tap-to-dismiss button
@@ -615,33 +735,47 @@
     regTap(bgBtn, dismissSheet);
     overlay.addSubview_(bgBtn);
 
-    // Full-width bottom-anchored sheet (ADDataViewController.m: cornerRadius 15, top corners only)
-    var sheetH = Math.min(Math.round(sh * 0.68), 580);
-    var sheetY = sh - sheetH;
-    var sheet = cls("UIView").alloc().initWithFrame_([0, sheetY, sw, sheetH]);
-    sheet.setBackgroundColor_(pal.sheetFallbackBg);
-    var sLayer = sheet.layer();
-    sLayer.setCornerRadius_(15);
-    safe(function () { sLayer.setMaskedCorners_(3); }); // top-left + top-right
-    sheet.setClipsToBounds_(true);
-    overlay.addSubview_(sheet);
+    // Floating iOS 27 Liquid Glass Sheet (inset 12pt, bottom 14pt, continuous squircle r=38)
+    var marginX = 12;
+    var bottomGap = 14;
+    var sheetW = sw - marginX * 2;
+    var sheetH = Math.min(Math.round(sh * 0.68), 590);
+    var sheetY = sh - sheetH - bottomGap;
 
-    // Blurred background (ADAppearance.m)
+    // Shadow wrapper (masksToBounds=false) so Liquid Glass card floats cleanly
+    var shadowWrap = cls("UIView").alloc().initWithFrame_([marginX, sheetY, sheetW, sheetH]);
+    shadowWrap.setBackgroundColor_(rgba(0, 0, 0, 0));
     safe(function () {
-      var blur = cls("UIBlurEffect").effectWithStyle_(pal.blurStyle);
-      if (blur) {
-        var vev = cls("UIVisualEffectView").alloc().initWithEffect_(blur);
-        vev.setFrame_([0, 0, sw, sheetH]);
-        sheet.setBackgroundColor_(rgba(0, 0, 0, 0));
-        sheet.addSubview_(vev);
-      }
+      var sl = shadowWrap.layer();
+      sl.setShadowColor_(rgba(0, 0, 0, 1).CGColor());
+      sl.setShadowOpacity_(0.28);
+      sl.setShadowRadius_(24);
+      sl.setShadowOffset_([0, 8]);
     });
+    overlay.addSubview_(shadowWrap);
 
-    // Toast pill (for copy/action feedback)
-    var toastLbl = makeLabel([20, sheetH - 52, sw - 40, 32], "", font(13, "med"), rgba(1, 1, 1, 1), 1, 1);
+    var sheet = makeLiquidGlassView(
+      [0, 0, sheetW, sheetH],
+      38,
+      pal.glassStyle,
+      pal.sheetTint,
+      pal.sheetFallbackBg,
+      pal.sheetBorder,
+      true
+    );
+    shadowWrap.addSubview_(sheet);
+
+    // Top Liquid Glass grabber pill
+    var grabber = cls("UIView").alloc().initWithFrame_([Math.round((sheetW - 38) / 2), 9, 38, 4.5]);
+    applyContinuousRadius(grabber, 2.25);
+    grabber.setBackgroundColor_(pal.grabber);
+    sheet.addSubview_(grabber);
+
+    // Floating glass toast pill
+    var toastLbl = makeLabel([18, sheetH - 48, sheetW - 36, 32], "", font(13, "med"), rgba(1, 1, 1, 1), 1, 1);
     toastLbl.setBackgroundColor_(pal.toastBg);
-    toastLbl.layer().setCornerRadius_(16);
-    toastLbl.setClipsToBounds_(true);
+    applyContinuousRadius(toastLbl, 16);
+    setBorder(toastLbl, 0.5, pal.cardBorder);
     toastLbl.setHidden_(true);
 
     var toastSeq = 0;
@@ -651,117 +785,123 @@
       toastLbl.setText_("  " + msg + "  ");
       toastLbl.setHidden_(false);
       after(1.6, function () {
-        if (toastSeq === mySeq && activeOverlay) {
+        if (sheetGen === myGen && toastSeq === mySeq && activeOverlay) {
           safe(function () { toastLbl.setHidden_(true); });
         }
       });
     }
 
-    // ---- HEADER (height 88pt, exact ADDataViewController.m layout) ----
-    var headerH = 88;
-    var header = cls("UIView").alloc().initWithFrame_([0, 0, sw, headerH]);
+    // ---- HEADER (height 94pt, starting below grabber) ----
+    var headerH = 96;
+    var header = cls("UIView").alloc().initWithFrame_([0, 0, sheetW, headerH]);
     sheet.addSubview_(header);
 
-    // 58x58 App Icon at (15, 15)
-    var iconBox = cls("UIImageView").alloc().initWithFrame_([15, 15, 58, 58]);
-    iconBox.layer().setCornerRadius_(13);
-    iconBox.setClipsToBounds_(true);
-    iconBox.setBackgroundColor_(rgba(0.5, 0.5, 0.55, 0.25));
+    // 58x58 Continuous-Curve App Icon
+    var iconBox = cls("UIImageView").alloc().initWithFrame_([18, 22, 58, 58]);
+    applyContinuousRadius(iconBox, 14);
+    setBorder(iconBox, 0.5, pal.cardBorder);
+    iconBox.setBackgroundColor_(pal.wellBg);
     if (data.iconImage) {
       safe(function () { iconBox.setImage_(data.iconImage); });
     } else {
-      var fallbackSym = symImage(["app.fill"], 28);
+      var fallbackSym = symImage(["app.fill"], 26);
       if (fallbackSym) {
         iconBox.setImage_(fallbackSym);
         iconBox.setTintColor_(pal.actionIconTint);
-        iconBox.setContentMode_(4); // Center
+        iconBox.setContentMode_(4);
       }
     }
     header.addSubview_(iconBox);
 
-    var textX = 86;
-    var rightPad = data.hasAppStoreApp ? 48 : 16;
-    var textW = sw - textX - rightPad;
+    // Top-right Liquid Glass circular buttons: Close (X) and optional App Store
+    var rightX = sheetW - 18 - 32;
+    var closePill = makeGlassCircleBtn([rightX, 22, 32, 32], ["xmark"], "✕", pal, dismissSheet);
+    header.addSubview_(closePill);
+    var rightReserve = 18 + 32 + 10;
 
-    // App Name (17pt, tappable to copy)
-    var nameLbl = makeLabel([textX, 15, textW, 22], data.name, font(17, "semi"), pal.primaryText, 0, 1, 4);
+    if (data.hasAppStoreApp) {
+      var asX = rightX - 38;
+      var asPill = makeGlassCircleBtn([asX, 22, 32, 32], ["bag.fill", "arrow.up.right.square"], "↗", pal, function () {
+        dismissSheet();
+        openURLString("itms-apps://apps.apple.com/app/id" + data.itemID);
+      });
+      header.addSubview_(asPill);
+      rightReserve += 38;
+    }
+
+    var textX = 88;
+    var textW = Math.max(80, sheetW - textX - rightReserve);
+
+    // App Name (17pt semibold, tap to copy)
+    var nameLbl = makeLabel([textX, 22, textW, 22], data.name, font(17, "semi"), pal.primaryText, 0, 1, 4);
     header.addSubview_(nameLbl);
-    var nameBtn = cls("UIButton").alloc().initWithFrame_([textX, 13, textW, 24]);
+    var nameBtn = cls("UIButton").alloc().initWithFrame_([textX, 20, textW, 24]);
     regTap(nameBtn, function () {
       copyText(data.name);
       showToast("Copied App Name");
     });
     header.addSubview_(nameBtn);
 
-    // Bundle Identifier (13.5pt, tappable to copy with "Copied" feedback)
-    var bidLbl = makeLabel([textX, 38, textW, 18], data.bid, font(13.5, "reg"), pal.secondaryText, 0, 1, 4);
+    // Bundle Identifier (13pt, tap to copy)
+    var bidLbl = makeLabel([textX, 45, textW, 18], data.bid, font(13, "reg"), pal.secondaryText, 0, 1, 4);
     header.addSubview_(bidLbl);
-    var bidBtn = cls("UIButton").alloc().initWithFrame_([textX, 37, textW, 20]);
+    var bidBtn = cls("UIButton").alloc().initWithFrame_([textX, 44, textW, 20]);
     regTap(bidBtn, function () {
       copyText(data.bid);
       bidLbl.setText_("Copied");
       showToast("Copied Bundle ID");
       after(1.2, function () {
-        if (activeOverlay) safe(function () { bidLbl.setText_(data.bid); });
+        if (sheetGen === myGen && activeOverlay) safe(function () { bidLbl.setText_(data.bid); });
       });
     });
     header.addSubview_(bidBtn);
 
-    // Version — Disk Usage (13pt, exact format "<version>  —  <diskUsage>")
+    // Version — Disk Usage
     var diskStr = data.staticBytes > 0 ? formatBytes(data.staticBytes) : "N/A";
     var verText = data.version + "  —  " + diskStr;
-    var verLbl = makeLabel([textX, 57, textW, 17], verText, font(13, "reg"), pal.secondaryText, 0, 1, 4);
+    var verLbl = makeLabel([textX, 64, textW, 16], verText, font(12.5, "reg"), pal.secondaryText, 0, 1, 4);
     header.addSubview_(verLbl);
 
-    // Top-right App Store button (30x30 at top: 9, trailing: -9)
-    if (data.hasAppStoreApp) {
-      var asBtn = cls("UIButton").alloc().initWithFrame_([sw - 39, 9, 30, 30]);
-      var asImg = symImage(["bag.fill", "arrow.up.right.square", "cart.fill"], 18);
-      if (asImg) {
-        asBtn.setImage_forState_(asImg, 0);
-        asBtn.setTintColor_(pal.actionIconTint);
-      } else {
-        asBtn.setTitle_forState_("↗", 0);
-        asBtn.setTitleColor_forState_(pal.actionIconTint, 0);
-      }
-      regTap(asBtn, function () {
-        dismissSheet();
-        openURLString("itms-apps://apps.apple.com/app/id" + data.itemID);
-      });
-      header.addSubview_(asBtn);
-    }
+    header.addSubview_(makeSeparator(18, headerH - 0.5, sheetW - 36, pal));
 
-    header.addSubview_(makeSeparator(0, headerH - 0.5, sw, pal));
-
-    // ---- BODY CONTAINER (holds Main scroll view & More Info scroll view) ----
+    // ---- BODY CONTAINER ----
     var bodyH = sheetH - headerH;
-    var mainScroll = cls("UIScrollView").alloc().initWithFrame_([0, headerH, sw, bodyH]);
-    var moreScroll = cls("UIScrollView").alloc().initWithFrame_([0, headerH, sw, bodyH]);
+    var mainScroll = cls("UIScrollView").alloc().initWithFrame_([0, headerH, sheetW, bodyH]);
+    var moreScroll = cls("UIScrollView").alloc().initWithFrame_([0, headerH, sheetW, bodyH]);
     moreScroll.setHidden_(true);
     sheet.addSubview_(mainScroll);
     sheet.addSubview_(moreScroll);
     sheet.addSubview_(toastLbl);
 
-    // ===================== PAGE 1: MAIN VIEW (ADMainDataSource.m) =====================
-    var y = 0;
+    var cardX = 14;
+    var cardW = sheetW - cardX * 2;
 
-    function addSectionHeader(scroll, title) {
-      y += 14;
-      var h = makeLabel([15, y, sw - 30, 18], title.toUpperCase(), font(12.5, "reg"), pal.headerText, 0, 1);
+    function makeGlassCard(yPos, h) {
+      var card = cls("UIView").alloc().initWithFrame_([cardX, yPos, cardW, h]);
+      applyContinuousRadius(card, 22);
+      card.setBackgroundColor_(pal.cardBg);
+      setBorder(card, 0.6, pal.cardBorder);
+      return card;
+    }
+
+    // ===================== PAGE 1: MAIN VIEW =====================
+    var y = 10;
+
+    function addSectionLabel(scroll, title) {
+      var h = makeLabel([22, y, sheetW - 44, 16], title.toUpperCase(), font(11.5, "semi"), pal.headerText, 0, 1);
       scroll.addSubview_(h);
       y += 22;
-      scroll.addSubview_(makeSeparator(0, y, sw, pal));
     }
 
     // --- Section 1: MANAGE ---
-    addSectionHeader(mainScroll, "Manage");
+    addSectionLabel(mainScroll, "Manage");
 
-    // Row 0: 5-column ADActionsBarView (height 92pt)
-    var barH = 92;
-    var barView = cls("UIView").alloc().initWithFrame_([0, y, sw, barH]);
-    mainScroll.addSubview_(barView);
+    var barH = 98;
+    var moreRowH = 46;
+    var manageCard = makeGlassCard(y, barH + moreRowH);
+    mainScroll.addSubview_(manageCard);
 
-    var colW = sw / 5;
+    var colW = cardW / 5;
     var clearDataConfirm = false;
     var offloadConfirm = false;
 
@@ -769,25 +909,29 @@
       var x = Math.round(idx * colW);
       var w = Math.round(colW);
       var cell = cls("UIView").alloc().initWithFrame_([x, 0, w, barH]);
-      if (isDisabled) cell.setAlpha_(0.42);
-      barView.addSubview_(cell);
+      if (isDisabled) cell.setAlpha_(0.38);
+      manageCard.addSubview_(cell);
 
-      // SF Symbol Icon (24x24 centered at y=12)
-      var img = symImage(iconNames, 21);
+      // Circular Liquid Glass icon well (38x38)
+      var well = cls("UIView").alloc().initWithFrame_([Math.round((w - 38) / 2), 10, 38, 38]);
+      applyContinuousRadius(well, 19);
+      well.setBackgroundColor_(pal.wellBg);
+      setBorder(well, 0.5, pal.cardBorder);
+      cell.addSubview_(well);
+
+      var img = symImage(iconNames, 17);
       if (img) {
-        var iv = cls("UIImageView").alloc().initWithFrame_([Math.round((w - 26) / 2), 11, 26, 26]);
+        var iv = cls("UIImageView").alloc().initWithFrame_([8, 8, 22, 22]);
         iv.setImage_(img);
         iv.setTintColor_(pal.actionIconTint);
         iv.setContentMode_(1);
-        cell.addSubview_(iv);
+        well.addSubview_(iv);
       }
 
-      // 2-line title (11pt, centered)
-      var tLbl = makeLabel([2, 41, w - 4, 28], title, font(11, "reg"), pal.primaryText, 1, 2);
+      var tLbl = makeLabel([2, 52, w - 4, 26], title, font(10.5, "med"), pal.primaryText, 1, 2);
       cell.addSubview_(tLbl);
 
-      // Detail subtitle (11pt, centered, secondaryTextColor)
-      var dLbl = makeLabel([2, 70, w - 4, 15], detail || "", font(11, "reg"), pal.secondaryText, 1, 1, 4);
+      var dLbl = makeLabel([2, 79, w - 4, 14], detail || "", font(10, "reg"), pal.secondaryText, 1, 1, 4);
       cell.addSubview_(dLbl);
 
       if (!isDisabled) {
@@ -800,9 +944,8 @@
 
     // 1. Update Badge
     addActionBarItem(0, "Update\nBadge", String(data.badgeCount), ["app.badge", "bell.badge"], false, function (tLbl, dLbl) {
-      var nextVal = data.badgeCount > 0 ? 0 : 0;
-      setBadgeCount(data.sbApp, nextVal);
-      data.badgeCount = nextVal;
+      setBadgeCount(data.sbApp, 0);
+      data.badgeCount = 0;
       dLbl.setText_("0");
       showToast("Badge cleared");
     });
@@ -814,12 +957,11 @@
         n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
         n += deleteContentsOfDir(data.dataPath + "/tmp");
       }
-      data.cacheItems = 0;
       dLbl.setText_("0 items");
       showToast("Cleared caches (" + n + " items)");
     });
 
-    // 3. Clear App Data (2-tap confirm, disabled for system apps)
+    // 3. Clear App Data (2-tap confirm)
     addActionBarItem(2, "Clear App\nData", data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "Data", ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
       if (!clearDataConfirm) {
         clearDataConfirm = true;
@@ -828,9 +970,9 @@
         showToast("Tap Clear App Data again to wipe");
         after(3.0, function () {
           clearDataConfirm = false;
-          if (activeOverlay) {
+          if (sheetGen === myGen && activeOverlay) {
             safe(function () {
-              dLbl.setText_(formatBytes(data.dataSizeBytes));
+              dLbl.setText_(data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "Data");
               dLbl.setTextColor_(pal.secondaryText);
             });
           }
@@ -854,7 +996,6 @@
         }
       });
       data.dataSizeBytes = 0;
-      data.cacheBytes = 0;
       dLbl.setText_("0 B");
       dLbl.setTextColor_(pal.secondaryText);
       showToast("App data cleared (" + n + " items)");
@@ -871,11 +1012,11 @@
         return false;
       }, false);
       dLbl.setText_(ok ? "Done" : "Reset");
-      showToast(ok ? "Location & permissions reset" : "Permissions reset attempted");
+      showToast(ok ? "Permissions reset" : "Permissions reset attempted");
     });
 
-    // 5. Offload App (2-tap confirm, disabled for system apps)
-    addActionBarItem(4, "Offload\nApp", data.isSystemApp ? "" : "", ["icloud.and.arrow.down", "arrow.down.app"], data.isSystemApp, function (tLbl, dLbl) {
+    // 5. Offload App (2-tap confirm)
+    addActionBarItem(4, "Offload\nApp", "", ["icloud.and.arrow.down", "arrow.down.app"], data.isSystemApp, function (tLbl, dLbl) {
       if (!offloadConfirm) {
         offloadConfirm = true;
         dLbl.setText_("Tap Again");
@@ -883,7 +1024,7 @@
         showToast("Tap Offload App again to confirm");
         after(3.0, function () {
           offloadConfirm = false;
-          if (activeOverlay) {
+          if (sheetGen === myGen && activeOverlay) {
             safe(function () {
               dLbl.setText_("");
               dLbl.setTextColor_(pal.secondaryText);
@@ -903,23 +1044,19 @@
       dLbl.setTextColor_(pal.secondaryText);
       if (ok) {
         showToast("App offloaded");
-        after(0.8, dismissSheet);
+        after(0.8, function () { if (sheetGen === myGen) dismissSheet(); });
       } else {
         dLbl.setText_("N/A");
         showToast("Offload unavailable on this iOS");
       }
     });
 
-    y += barH;
-    mainScroll.addSubview_(makeSeparator(15, y, sw - 15, pal));
-
-    // Row 1: More Info > (height 45pt)
-    var miRowH = 45;
-    var miLbl = makeLabel([15, y, sw - 45, miRowH], "More Info", font(15.5, "reg"), pal.primaryText, 0, 1);
-    mainScroll.addSubview_(miLbl);
-    mainScroll.addSubview_(makeChevron(sw - 25, y + 15, pal));
+    // Hairline divider + More Info row inside the Manage glass card
+    manageCard.addSubview_(makeSeparator(14, barH, cardW - 28, pal));
+    manageCard.addSubview_(makeLabel([16, barH, cardW - 44, moreRowH], "More Info", font(15, "med"), pal.primaryText, 0, 1));
+    manageCard.addSubview_(makeChevron(cardW - 24, barH + 16, pal));
     var moreBuilt = false;
-    var miBtn = cls("UIButton").alloc().initWithFrame_([0, y, sw, miRowH]);
+    var miBtn = cls("UIButton").alloc().initWithFrame_([0, barH, cardW, moreRowH]);
     regTap(miBtn, function () {
       if (!moreBuilt) {
         moreBuilt = true;
@@ -928,141 +1065,165 @@
       mainScroll.setHidden_(true);
       moreScroll.setHidden_(false);
     });
-    mainScroll.addSubview_(miBtn);
-    y += miRowH;
-    mainScroll.addSubview_(makeSeparator(0, y, sw, pal));
+    manageCard.addSubview_(miBtn);
+
+    y += barH + moreRowH + 16;
 
     // --- Section 2: CONTAINERS ---
     var filzaOn = !!pref("filza", false);
 
-    function addPathRow(scroll, title, path, isLast) {
-      var rowH = 52;
-      var tLbl = makeLabel([15, y + 7, sw - 45, 20], title, font(15, "reg"), pal.primaryText, 0, 1, 4);
-      var pLbl = makeLabel([15, y + 28, sw - 45, 17], path || "Unavailable", font(13, "reg"), pal.secondaryText, 0, 1, 5); // 5 = TruncatingMiddle
-      scroll.addSubview_(tLbl);
-      scroll.addSubview_(pLbl);
-      scroll.addSubview_(makeChevron(sw - 25, y + 19, pal));
-      var btn = cls("UIButton").alloc().initWithFrame_([0, y, sw, rowH]);
-      regTap(btn, function () {
-        if (!path) {
-          showToast(title + " unavailable");
-          return;
-        }
-        if (filzaOn) {
-          dismissSheet();
-          openURLString("filza://view" + path);
-        } else {
-          copyText(path);
-          showToast("Copied " + title + " path");
-        }
-      });
-      scroll.addSubview_(btn);
-      y += rowH;
-      scroll.addSubview_(makeSeparator(isLast ? 0 : 15, y, isLast ? sw : sw - 15, pal));
+    function addPathRowsCard(scroll, rows) {
+      var rowH = 54;
+      var card = makeGlassCard(y, rows.length * rowH);
+      scroll.addSubview_(card);
+      for (var i = 0; i < rows.length; i++) {
+        (function (row, idx) {
+          var ry = idx * rowH;
+          card.addSubview_(makeLabel([16, ry + 8, cardW - 44, 19], row.title, font(14.5, "med"), pal.primaryText, 0, 1, 4));
+          card.addSubview_(makeLabel([16, ry + 29, cardW - 44, 16], row.path || "Unavailable", font(12.5, "reg"), pal.secondaryText, 0, 1, 5));
+          card.addSubview_(makeChevron(cardW - 24, ry + 20, pal));
+          var btn = cls("UIButton").alloc().initWithFrame_([0, ry, cardW, rowH]);
+          regTap(btn, function () {
+            if (!row.path) {
+              showToast(row.title + " unavailable");
+              return;
+            }
+            if (filzaOn) {
+              dismissSheet();
+              openURLString("filza://view" + row.path);
+            } else {
+              copyText(row.path);
+              showToast("Copied " + row.title + " path");
+            }
+          });
+          card.addSubview_(btn);
+          if (idx < rows.length - 1) {
+            card.addSubview_(makeSeparator(16, ry + rowH - 0.5, cardW - 32, pal));
+          }
+        })(rows[i], i);
+      }
+      y += rows.length * rowH + 16;
     }
 
-    addSectionHeader(mainScroll, "Containers");
-    addPathRow(mainScroll, "Bundle", data.bundlePath, false);
-    addPathRow(mainScroll, "Data", data.dataPath, true);
+    addSectionLabel(mainScroll, "Containers");
+    addPathRowsCard(mainScroll, [
+      { title: "Bundle", path: data.bundlePath },
+      { title: "Data", path: data.dataPath }
+    ]);
 
     // --- Section 3: APP GROUPS ---
     if (data.appGroups.length > 0) {
-      addSectionHeader(mainScroll, "App Groups");
+      addSectionLabel(mainScroll, "App Groups");
+      var grpRows = [];
       for (var gi = 0; gi < data.appGroups.length; gi++) {
-        var grp = data.appGroups[gi];
-        addPathRow(mainScroll, grp.id, grp.path, gi === data.appGroups.length - 1);
+        grpRows.push({ title: data.appGroups[gi].id, path: data.appGroups[gi].path });
       }
+      addPathRowsCard(mainScroll, grpRows);
     }
 
-    y += 34;
-    mainScroll.setContentSize_([sw, Math.max(y, bodyH + 1)]);
+    y += 16;
+    mainScroll.setContentSize_([sheetW, Math.max(y, bodyH + 1)]);
 
-    // ===================== PAGE 2: MORE INFO VIEW (lazy-loaded on tap) =====================
+    // ===================== PAGE 2: MORE INFO VIEW (lazy-loaded) =====================
     function buildMoreInfoPage() {
       var mi = loadMoreInfo(data);
-      var my = 0;
+      var my = 10;
 
-      var backH = 42;
-      var backBtn = cls("UIButton").alloc().initWithFrame_([8, 0, 90, backH]);
+      // Liquid Glass Back pill
+      var backWrap = cls("UIView").alloc().initWithFrame_([14, my, 82, 32]);
+      applyContinuousRadius(backWrap, 16);
+      backWrap.setBackgroundColor_(pal.pillBg);
+      setBorder(backWrap, 0.6, pal.cardBorder);
+      var backBtn = cls("UIButton").alloc().initWithFrame_([0, 0, 82, 32]);
       backBtn.setTitle_forState_("‹ Back", 0);
       backBtn.setTitleColor_forState_(pal.tintBlue, 0);
-      safe(function () { backBtn.titleLabel().setFont_(font(16, "med")); });
+      safe(function () { backBtn.titleLabel().setFont_(font(14.5, "semi")); });
       regTap(backBtn, function () {
         moreScroll.setHidden_(true);
         mainScroll.setHidden_(false);
       });
-      moreScroll.addSubview_(backBtn);
+      backWrap.addSubview_(backBtn);
+      moreScroll.addSubview_(backWrap);
 
-      var moreTitle = makeLabel([90, 0, sw - 180, backH], "More Info", font(15.5, "semi"), pal.primaryText, 1, 1);
-      moreScroll.addSubview_(moreTitle);
-      my += backH;
-      moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
+      moreScroll.addSubview_(makeLabel([96, my, sheetW - 192, 32], "More Info", font(15.5, "semi"), pal.primaryText, 1, 1));
+      my += 44;
 
-      function addMoreSectionHeader(title) {
-        my += 14;
-        var h = makeLabel([15, my, sw - 30, 18], title.toUpperCase(), font(12.5, "reg"), pal.headerText, 0, 1);
-        moreScroll.addSubview_(h);
+      function addMoreSectionLabel(title) {
+        moreScroll.addSubview_(makeLabel([22, my, sheetW - 44, 16], title.toUpperCase(), font(11.5, "semi"), pal.headerText, 0, 1));
         my += 22;
-        moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
       }
 
-      function addKVRow(k, v, isLast) {
+      function addKVCard(pairs) {
         var rh = 44;
-        moreScroll.addSubview_(makeLabel([15, my, sw * 0.58, rh], k, font(14.5, "reg"), pal.primaryText, 0, 1, 4));
-        moreScroll.addSubview_(makeLabel([sw * 0.58, my, sw * 0.42 - 15, rh], v, font(14.5, "reg"), pal.secondaryText, 2, 1, 4));
-        var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
-        regTap(btn, function () {
-          copyText(v);
-          showToast("Copied " + k);
-        });
-        moreScroll.addSubview_(btn);
-        my += rh;
-        moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
+        var card = makeGlassCard(my, pairs.length * rh);
+        moreScroll.addSubview_(card);
+        for (var i = 0; i < pairs.length; i++) {
+          (function (p, idx) {
+            var ry = idx * rh;
+            card.addSubview_(makeLabel([16, ry, cardW * 0.56, rh], p.k, font(14, "med"), pal.primaryText, 0, 1, 4));
+            card.addSubview_(makeLabel([cardW * 0.56, ry, cardW * 0.44 - 16, rh], p.v, font(14, "reg"), pal.secondaryText, 2, 1, 4));
+            var btn = cls("UIButton").alloc().initWithFrame_([0, ry, cardW, rh]);
+            regTap(btn, function () {
+              copyText(p.v);
+              showToast("Copied " + p.k);
+            });
+            card.addSubview_(btn);
+            if (idx < pairs.length - 1) {
+              card.addSubview_(makeSeparator(16, ry + rh - 0.5, cardW - 32, pal));
+            }
+          })(pairs[i], i);
+        }
+        my += pairs.length * rh + 16;
       }
 
-      function addStringListSection(title, items) {
+      function addStringListCard(title, items) {
         if (!items || items.length === 0) return;
-        addMoreSectionHeader(title + " (" + items.length + ")");
+        addMoreSectionLabel(title + " (" + items.length + ")");
+        var rh = 40;
+        var card = makeGlassCard(my, items.length * rh);
+        moreScroll.addSubview_(card);
         for (var i = 0; i < items.length; i++) {
-          (function (val, isLast) {
-            var rh = 40;
-            moreScroll.addSubview_(makeLabel([15, my, sw - 30, rh], val, font(13.5, "reg"), pal.primaryText, 0, 1, 5));
-            var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
+          (function (val, idx) {
+            var ry = idx * rh;
+            card.addSubview_(makeLabel([16, ry, cardW - 32, rh], val, font(13, "reg"), pal.primaryText, 0, 1, 5));
+            var btn = cls("UIButton").alloc().initWithFrame_([0, ry, cardW, rh]);
             regTap(btn, function () {
               copyText(val);
               showToast("Copied");
             });
-            moreScroll.addSubview_(btn);
-            my += rh;
-            moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
-          })(items[i], i === items.length - 1);
+            card.addSubview_(btn);
+            if (idx < items.length - 1) {
+              card.addSubview_(makeSeparator(16, ry + rh - 0.5, cardW - 32, pal));
+            }
+          })(items[i], i);
         }
+        my += items.length * rh + 16;
       }
 
-      addMoreSectionHeader("Versions");
-      addKVRow("Internal Version", mi.internalVersion, false);
-      addKVRow("Minimum iOS Version", mi.minimumOSVersion, false);
-      addKVRow("Platform Build Version", mi.platformVersion, true);
+      addMoreSectionLabel("Versions");
+      addKVCard([
+        { k: "Internal Version", v: mi.internalVersion },
+        { k: "Minimum iOS Version", v: mi.minimumOSVersion },
+        { k: "Platform Build Version", v: mi.platformVersion }
+      ]);
 
-      addStringListSection("URL Schemes", mi.urlSchemes);
-      addStringListSection("Queries Schemes", mi.queriesSchemes);
-      addStringListSection("Activity Types", mi.activityTypes);
-      addStringListSection("Background Modes", mi.backgroundModes);
-      addStringListSection("Entitlements", mi.entitlements);
+      addStringListCard("URL Schemes", mi.urlSchemes);
+      addStringListCard("Queries Schemes", mi.queriesSchemes);
+      addStringListCard("Activity Types", mi.activityTypes);
+      addStringListCard("Background Modes", mi.backgroundModes);
+      addStringListCard("Entitlements", mi.entitlements);
 
-      my += 34;
-      moreScroll.setContentSize_([sw, Math.max(my, bodyH + 1)]);
+      my += 20;
+      moreScroll.setContentSize_([sheetW, Math.max(my, bodyH + 1)]);
     }
 
-    // Show window without stealing SpringBoard keyWindow (matches MilkyWay)
-    host.addSubview_(overlay);
-    win.setHidden_(false);
-    log("[AppData] presented sheet for " + bid + " (" + sw + "x" + sh + ", scene=" + (scene ? "yes" : "no") + ")");
-
-
+    // Show persistent window immediately without stealing keyWindow
+    sheetHost.addSubview_(overlay);
+    sheetWindow.setHidden_(false);
+    log("[AppData] presented Liquid Glass sheet for " + bid + " (" + sheetW + "x" + sheetH + ", mode=" + pal.mode + ")");
   }
 
-  // ---- Shortcut Item Builder (verified MilkyWay iOS 27.0.1 pattern) ----
+  // ---- Shortcut Item Builder ----
   function makeShortcutItem(bid) {
     var ItemCls = cls("SBSApplicationShortcutItem");
     if (!ItemCls) return null;
@@ -1097,7 +1258,7 @@
     }
   }
 
-  // ---- Install Hooks ----
+  // ---- Install Hooks (3 minimal shortcut hooks; UIControl lazy-installed on first open) ----
   var hooked = 0;
 
   if (cls("SBIconView")) {
