@@ -1,5 +1,6 @@
-// NoTodayView 1.0.4 - Clean hard-stop without touching keyboard, Spotlight, or contentInset
-// Uses direct bounces=false on the root SBIconScrollView + clean rightward-only pan block on Page 1.
+// NoTodayView 1.0.5 - Native UIScrollView left contentInset + bounces=false lock
+// Keeps 1.0.4's keyboard/swipe-home safety (zero setBounces:/setCurrentPageIndex:/overlay gesture hooks)
+// while adding ONLY the one-time negative left contentInset clamp so rapid right->left->left stops at Page 1.
 
 let active = true;
 let loggedOnce = false;
@@ -7,6 +8,7 @@ const hookedList = [];
 const savedOverscroll = new Map();
 let savedBounces = null;
 let savedAlwaysBounceH = null;
+let savedInset = null;
 let cachedRootFolderView = null;
 let cachedRootScrollView = null;
 
@@ -110,6 +112,21 @@ function isRootScrollView(sv) {
   return false;
 }
 
+function getFirstPageOffsetX(rfv, sv) {
+  try {
+    if (rfv && sv && rfv.respondsToSelector_("firstIconPageIndex") && rfv.respondsToSelector_("minimumPageIndex")) {
+      const first = rfv.firstIconPageIndex();
+      const min = rfv.minimumPageIndex();
+      const bounds = sv.bounds();
+      const pageW = bounds ? bounds[2] : 0;
+      if (typeof first === "number" && typeof min === "number" && first > min && pageW > 0) {
+        return (first - min) * pageW;
+      }
+    }
+  } catch (e) {}
+  return 0;
+}
+
 function isOnFirstHomePage(scrollView) {
   const rfv = cachedRootFolderView || getRootFolderView();
   if (rfv) {
@@ -125,8 +142,9 @@ function isOnFirstHomePage(scrollView) {
   }
   try {
     const off = scrollView.contentOffset();
+    const minX = getFirstPageOffsetX(rfv, scrollView);
     if (off && typeof off[0] === "number") {
-      return off[0] <= 4;
+      return off[0] <= minX + 4;
     }
   } catch (e) {}
   return false;
@@ -191,14 +209,16 @@ function hideViewSafe(v, hide) {
   }
 }
 
-function applyScrollBounces(sv, block) {
+function applyScrollBoundary(rfv, sv, block) {
   if (!sv) return "no-sv";
+  let info = "";
   try {
     if (savedBounces === null) {
       savedBounces = !!sv.bounces();
       try { whenGone(sv, "setBounces:", savedBounces ? 1 : 0); } catch (e) {}
     }
     sv.setBounces_(block ? false : savedBounces);
+    info += "bounces=" + (block ? "0" : "1");
   } catch (e) {}
 
   try {
@@ -211,7 +231,22 @@ function applyScrollBounces(sv, block) {
     }
   } catch (e) {}
 
-  return "bounces=" + (block ? "0" : "1");
+  try {
+    const firstX = getFirstPageOffsetX(rfv, sv);
+    if (firstX > 0) {
+      if (savedInset === null) {
+        savedInset = sv.contentInset() || [0, 0, 0, 0];
+      }
+      if (block) {
+        sv.setContentInset_([savedInset[0], -firstX, savedInset[2], savedInset[3]]);
+      } else {
+        sv.setContentInset_(savedInset);
+      }
+      info += ",insetL=" + (block ? -firstX : savedInset[1]);
+    }
+  } catch (e) {}
+
+  return info;
 }
 
 function apply(on) {
@@ -227,7 +262,7 @@ function apply(on) {
   const sv = cachedRootScrollView;
 
   if (sv) {
-    scrollInfo = applyScrollBounces(sv, blockHome);
+    scrollInfo = applyScrollBoundary(rfv, sv, blockHome);
   }
 
   if (rfc) {
@@ -277,7 +312,7 @@ function apply(on) {
       } catch (e) {}
     }
     log(
-      "[NoTodayView] 1.0.4",
+      "[NoTodayView] 1.0.5",
       device.model,
       "iOS",
       device.system,
