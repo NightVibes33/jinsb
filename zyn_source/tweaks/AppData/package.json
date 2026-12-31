@@ -1,16 +1,19 @@
 {
   "id": "com.nightvibes33.appdata",
   "name": "AppData",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "author": "ZYN",
-  "description": "Exact port of Fouad Raheb's AppData — full blurred bottom sheet with Manage actions (Update Badge, Clear Caches, Clear App Data, Reset Permissions, Offload App), More Info (versions, URL schemes, entitlements), Containers, and App Groups.",
+  "description": "Exact port of Fouad Raheb's AppData \u2014 full blurred bottom sheet with Manage actions (Update Badge, Clear Caches, Clear App Data, Reset Permissions, Offload App), More Info (versions, URL schemes, entitlements), Containers, and App Groups.",
   "section": "Utilities",
   "prefs": [
     {
       "key": "theme",
       "title": "Sheet Appearance",
       "kind": "choice",
-      "options": ["Dark", "Light"],
+      "options": [
+        "Dark",
+        "Light"
+      ],
       "default": "Dark"
     },
     {

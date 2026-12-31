@@ -4,7 +4,7 @@
 // MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.7";
+  var VER = "1.0.8";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -15,6 +15,7 @@
   var activeHandlers = {};
   var nextTag = TAG_BASE;
   var lastTapMs = 0;
+  var uiControlHooked = false;
 
   function safe(fn, fb) {
     try {
@@ -417,8 +418,7 @@
       appStoreVendable: appStoreVendable,
       isSystemApp: isSystemApp,
       iconImage: getIconImage(iconView),
-      sbApp: sbApp,
-      proxy: proxy
+      sbApp: sbApp
     };
   }
 
@@ -433,8 +433,10 @@
     var entitlements = [];
 
     safe(function () {
-      if (data.proxy && hasSel(data.proxy, "entitlements")) {
-        var ent = data.proxy.entitlements();
+      var P = cls("LSApplicationProxy");
+      var proxy = P ? P.applicationProxyForIdentifier_(data.bid) : null;
+      if (proxy && hasSel(proxy, "entitlements")) {
+        var ent = proxy.entitlements();
         if (ent) {
           entitlements = dictKeys(ent).slice(0, 80);
           entitlements.sort();
@@ -549,8 +551,26 @@
     return makeLabel([x - 4, y - 3, 16, 20], "›", font(19, "reg"), pal.chevron, 2, 1);
   }
 
+  function ensureUIControlHook() {
+    if (uiControlHooked) return;
+    uiControlHooked = true;
+    if (cls("UIControl")) {
+      hook("UIControl", "sendAction:to:forEvent:", function (self, orig, action, target, event) {
+        if (activeOverlay) {
+          var t = safe(function () { return self.tag(); }, 0);
+          if (t >= TAG_BASE && t < TAG_MAX && activeHandlers[t]) {
+            activeHandlers[t]();
+            return;
+          }
+        }
+        orig();
+      });
+    }
+  }
+
   function presentAppDataSheet(iconView, bid, preIconImg) {
     try {
+      ensureUIControlHook();
       presentAppDataSheetImpl(iconView, bid, preIconImg);
     } catch (e) {
       log("[AppData] sheet error: " + String(e));
@@ -1034,10 +1054,9 @@
       moreScroll.setContentSize_([sw, Math.max(my, bodyH + 1)]);
     }
 
-    // Show window IMMEDIATELY
+    // Show window without stealing SpringBoard keyWindow (matches MilkyWay)
     host.addSubview_(overlay);
     win.setHidden_(false);
-    safe(function () { win.makeKeyAndVisible(); });
     log("[AppData] presented sheet for " + bid + " (" + sw + "x" + sh + ", scene=" + (scene ? "yes" : "no") + ")");
 
     // Populate cache item count right after sheet is on screen
@@ -1107,10 +1126,9 @@
         if (now - lastTapMs < 500) return false;
         lastTapMs = now;
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
-        var preImg = getIconImage(iconView);
         log("[AppData] tapped shortcut for " + bid);
         if (bid) {
-          after(0.02, function () { presentAppDataSheet(iconView, bid, preImg); });
+          after(0.08, function () { presentAppDataSheet(iconView, bid, null); });
         }
         return false;
       }
@@ -1120,27 +1138,15 @@
 
     hook("+SBHIconViewApplicationShortcutsContextMenuProvider", "activateShortcut:withBundleIdentifier:forIconView:", function (self, orig, item, bid, iconView) {
       if (enabled && isAppDataItem(item)) {
+        var now = Date.now();
+        if (now - lastTapMs < 500) return;
+        lastTapMs = now;
         var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
-        var preImg = getIconImage(iconView);
         log("[AppData] activated shortcut for " + targetBid);
         if (targetBid) {
-          after(0.02, function () { presentAppDataSheet(iconView, targetBid, preImg); });
+          after(0.08, function () { presentAppDataSheet(iconView, targetBid, null); });
         }
         return;
-      }
-      orig();
-    });
-    hooked++;
-  }
-
-  if (cls("UIControl")) {
-    hook("UIControl", "sendAction:to:forEvent:", function (self, orig, action, target, event) {
-      if (activeOverlay) {
-        var t = safe(function () { return self.tag(); }, 0);
-        if (t >= TAG_BASE && t < TAG_MAX && activeHandlers[t]) {
-          activeHandlers[t]();
-          return;
-        }
       }
       orig();
     });
