@@ -4,13 +4,14 @@
 // MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.4";
+  var VER = "1.0.5";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
 
   var enabled = true;
   var activeOverlay = null;
+  var activeWindow = null;
   var activeHandlers = {};
   var nextTag = TAG_BASE;
 
@@ -504,7 +505,36 @@
       safe(function () { activeOverlay.removeFromSuperview(); });
       activeOverlay = null;
     }
+    if (activeWindow) {
+      safe(function () { activeWindow.setHidden_(true); });
+      safe(function () { activeWindow.setRootViewController_(null); });
+      activeWindow = null;
+    }
     activeHandlers = {};
+  }
+
+  function getActiveWindowScene() {
+    var app = safe(function () { return cls("UIApplication").sharedApplication(); }, null);
+    if (!app) return null;
+    var scenes = safe(function () {
+      var cs = app.connectedScenes();
+      if (!cs) return [];
+      if (Array.isArray(cs)) return cs;
+      if (hasSel(cs, "allObjects")) return cs.allObjects();
+      return [];
+    }, []);
+    var fallback = null;
+    var n = arrLen(scenes);
+    for (var i = 0; i < n; i++) {
+      var sc = arrAt(scenes, i);
+      if (!sc) continue;
+      if (hasSel(sc, "windows")) {
+        if (!fallback) fallback = sc;
+        var st = safe(function () { return numVal(sc.activationState()); }, -1);
+        if (st === 0) return sc;
+      }
+    }
+    return fallback;
   }
 
   function makeLabel(frame, text, fnt, col, align, lines, lineBreak) {
@@ -536,29 +566,46 @@
     return makeLabel([x - 4, y - 3, 16, 20], "›", font(19, "reg"), pal.chevron, 2, 1);
   }
 
-  function presentAppDataSheet(iconView, bid) {
+  function presentAppDataSheet(iconView, bid, preIconImg) {
+    try {
+      presentAppDataSheetImpl(iconView, bid, preIconImg);
+    } catch (e) {
+      log("[AppData] sheet error: " + String(e));
+    }
+  }
+
+  function presentAppDataSheetImpl(iconView, bid, preIconImg) {
     dismissSheet();
 
     var data = gatherAppData(iconView, bid);
+    if (!data.iconImage && preIconImg) data.iconImage = preIconImg;
     var pal = getPalette();
 
-    var host = safe(function () { return iconView ? iconView.window() : null; }, null);
-    if (!host) {
-      host = safe(function () { return cls("SBIconController").sharedInstance().view(); }, null);
-    }
-    if (!host) {
-      log("[AppData] no host window/view for sheet");
-      return;
-    }
+    var sw = device.width || 393;
+    var sh = device.height || 852;
 
-    var bounds = safe(function () { return host.bounds(); }, [0, 0, 393, 852]);
-    var sw = bounds[2] || 393;
-    var sh = bounds[3] || 852;
+    var scene = getActiveWindowScene();
+    var win = null;
+    if (scene) {
+      win = safe(function () { return cls("UIWindow").alloc().initWithWindowScene_(scene); }, null);
+    }
+    if (!win) {
+      win = cls("UIWindow").alloc().initWithFrame_([0, 0, sw, sh]);
+    }
+    win.setFrame_([0, 0, sw, sh]);
+    win.setBackgroundColor_(rgba(0, 0, 0, 0));
+    win.setWindowLevel_(2005);
+    var vc = cls("UIViewController").alloc().init();
+    var host = vc.view();
+    host.setFrame_([0, 0, sw, sh]);
+    host.setBackgroundColor_(rgba(0, 0, 0, 0));
+    win.setRootViewController_(vc);
+    activeWindow = win;
+    whenGone(win, "setHidden:", 1);
 
     var overlay = cls("UIView").alloc().initWithFrame_([0, 0, sw, sh]);
     overlay.setBackgroundColor_(rgba(0, 0, 0, 0.42));
     activeOverlay = overlay;
-    whenGone(overlay, "setHidden:", 1);
 
     // Backdrop tap-to-dismiss button
     var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh]);
@@ -998,6 +1045,9 @@
     moreScroll.setContentSize_([sw, Math.max(my, bodyH + 1)]);
 
     host.addSubview_(overlay);
+    win.setHidden_(false);
+    safe(function () { win.makeKeyAndVisible(); });
+    log("[AppData] presented sheet for " + bid + " (" + sw + "x" + sh + ", scene=" + (scene ? "yes" : "no") + ")");
   }
 
   // ---- Shortcut Item Builder (verified MilkyWay iOS 27.0.1 pattern) ----
@@ -1053,8 +1103,10 @@
     hook("SBHIconViewApplicationShortcutsContextMenuProvider", "shouldActivateApplicationShortcutItem:atIndex:forIconView:", function (self, orig, item, idx, iconView) {
       if (enabled && isAppDataItem(item)) {
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
+        var preImg = getIconImage(iconView);
+        log("[AppData] tapped shortcut for " + bid);
         if (bid) {
-          after(0.08, function () { presentAppDataSheet(iconView, bid); });
+          after(0.12, function () { presentAppDataSheet(iconView, bid, preImg); });
         }
         return false;
       }
@@ -1065,8 +1117,10 @@
     hook("+SBHIconViewApplicationShortcutsContextMenuProvider", "activateShortcut:withBundleIdentifier:forIconView:", function (self, orig, item, bid, iconView) {
       if (enabled && isAppDataItem(item)) {
         var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
+        var preImg = getIconImage(iconView);
+        log("[AppData] activated shortcut for " + targetBid);
         if (targetBid) {
-          after(0.08, function () { presentAppDataSheet(iconView, targetBid); });
+          after(0.12, function () { presentAppDataSheet(iconView, targetBid, preImg); });
         }
         return;
       }
