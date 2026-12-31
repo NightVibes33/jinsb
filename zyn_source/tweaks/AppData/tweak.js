@@ -4,7 +4,7 @@
 // MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.6";
+  var VER = "1.0.7";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -399,16 +399,33 @@
 
     var isSystemApp = !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
 
-    // Fast cache item count & dynamic disk usage (instant over IPC)
-    var cacheItems = 0;
-    if (dataPath) {
-      cacheItems = dirItemCount(dataPath + "/Library/Caches") + dirItemCount(dataPath + "/tmp");
-    }
-    var dataSizeBytes = dynamicBytes;
+    return {
+      bid: bid,
+      name: name,
+      version: version,
+      internalVersion: internalVersion || "N/A",
+      bundlePath: bundlePath,
+      dataPath: dataPath,
+      appGroups: appGroups,
+      staticBytes: staticBytes,
+      dynamicBytes: dynamicBytes,
+      cacheItems: -1,
+      dataSizeBytes: dynamicBytes,
+      badgeCount: getBadgeCount(sbApp),
+      hasAppStoreApp: itemID > 0,
+      itemID: itemID,
+      appStoreVendable: appStoreVendable,
+      isSystemApp: isSystemApp,
+      iconImage: getIconImage(iconView),
+      sbApp: sbApp,
+      proxy: proxy
+    };
+  }
 
-    // More Info (Info.plist + entitlements, mirrors ADAppData.m loadMoreInfo)
-    var minimumOSVersion = "";
-    var platformVersion = "";
+  function loadMoreInfo(data) {
+    var internalVersion = data.internalVersion || "N/A";
+    var minimumOSVersion = "N/A";
+    var platformVersion = "N/A";
     var urlSchemes = [];
     var queriesSchemes = [];
     var activityTypes = [];
@@ -416,8 +433,8 @@
     var entitlements = [];
 
     safe(function () {
-      if (proxy && hasSel(proxy, "entitlements")) {
-        var ent = proxy.entitlements();
+      if (data.proxy && hasSel(data.proxy, "entitlements")) {
+        var ent = data.proxy.entitlements();
         if (ent) {
           entitlements = dictKeys(ent).slice(0, 80);
           entitlements.sort();
@@ -425,9 +442,9 @@
       }
     });
 
-    if (bundlePath) {
+    if (data.bundlePath) {
       safe(function () {
-        var plist = cls("NSDictionary").dictionaryWithContentsOfFile_(bundlePath + "/Info.plist");
+        var plist = cls("NSDictionary").dictionaryWithContentsOfFile_(data.bundlePath + "/Info.plist");
         if (!plist) return;
         var minOS = dictGet(plist, "MinimumOSVersion");
         if (minOS) minimumOSVersion = strVal(minOS);
@@ -435,7 +452,7 @@
         if (iv) internalVersion = strVal(iv);
         var pv = dictGet(plist, "DTPlatformVersion");
         if (pv) platformVersion = strVal(pv);
-        if (!platformVersion) {
+        if (platformVersion === "N/A") {
           var pb = dictGet(plist, "DTPlatformBuild");
           if (pb) platformVersion = strVal(pb);
         }
@@ -454,26 +471,9 @@
     }
 
     return {
-      bid: bid,
-      name: name,
-      version: version,
-      internalVersion: internalVersion || "N/A",
-      minimumOSVersion: minimumOSVersion || "N/A",
-      platformVersion: platformVersion || "N/A",
-      bundlePath: bundlePath,
-      dataPath: dataPath,
-      appGroups: appGroups,
-      staticBytes: staticBytes,
-      dynamicBytes: dynamicBytes,
-      cacheItems: cacheItems,
-      dataSizeBytes: dataSizeBytes,
-      badgeCount: getBadgeCount(sbApp),
-      hasAppStoreApp: itemID > 0,
-      itemID: itemID,
-      appStoreVendable: appStoreVendable,
-      isSystemApp: isSystemApp,
-      iconImage: getIconImage(iconView),
-      sbApp: sbApp,
+      internalVersion: internalVersion,
+      minimumOSVersion: minimumOSVersion,
+      platformVersion: platformVersion,
       urlSchemes: urlSchemes,
       queriesSchemes: queriesSchemes,
       activityTypes: activityTypes,
@@ -787,9 +787,8 @@
       showToast("Badge cleared");
     });
 
-    // 2. Clear Caches
-    var cacheDetail = data.cacheItems > 0 ? (data.cacheItems + " items") : "0 items";
-    addActionBarItem(1, "Clear\nCaches", cacheDetail, ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
+    // 2. Clear Caches (detail loads right after sheet is visible, matching real AppData)
+    var cacheItemRef = addActionBarItem(1, "Clear\nCaches", data.dataPath ? "..." : "0", ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
       var n = 0;
       if (data.dataPath) {
         n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
@@ -899,8 +898,13 @@
     var miLbl = makeLabel([15, y, sw - 45, miRowH], "More Info", font(15.5, "reg"), pal.primaryText, 0, 1);
     mainScroll.addSubview_(miLbl);
     mainScroll.addSubview_(makeChevron(sw - 25, y + 15, pal));
+    var moreBuilt = false;
     var miBtn = cls("UIButton").alloc().initWithFrame_([0, y, sw, miRowH]);
     regTap(miBtn, function () {
+      if (!moreBuilt) {
+        moreBuilt = true;
+        buildMoreInfoPage();
+      }
       mainScroll.setHidden_(true);
       moreScroll.setHidden_(false);
     });
@@ -953,85 +957,98 @@
     y += 34;
     mainScroll.setContentSize_([sw, Math.max(y, bodyH + 1)]);
 
-    // ===================== PAGE 2: MORE INFO VIEW (ADMoreDataSource.m) =====================
-    var my = 0;
+    // ===================== PAGE 2: MORE INFO VIEW (lazy-loaded on tap) =====================
+    function buildMoreInfoPage() {
+      var mi = loadMoreInfo(data);
+      var my = 0;
 
-    // Back bar (42pt)
-    var backH = 42;
-    var backBtn = cls("UIButton").alloc().initWithFrame_([8, 0, 90, backH]);
-    backBtn.setTitle_forState_("‹ Back", 0);
-    backBtn.setTitleColor_forState_(pal.tintBlue, 0);
-    safe(function () { backBtn.titleLabel().setFont_(font(16, "med")); });
-    regTap(backBtn, function () {
-      moreScroll.setHidden_(true);
-      mainScroll.setHidden_(false);
-    });
-    moreScroll.addSubview_(backBtn);
-
-    var moreTitle = makeLabel([90, 0, sw - 180, backH], "More Info", font(15.5, "semi"), pal.primaryText, 1, 1);
-    moreScroll.addSubview_(moreTitle);
-    my += backH;
-    moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
-
-    function addMoreSectionHeader(title) {
-      my += 14;
-      var h = makeLabel([15, my, sw - 30, 18], title.toUpperCase(), font(12.5, "reg"), pal.headerText, 0, 1);
-      moreScroll.addSubview_(h);
-      my += 22;
-      moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
-    }
-
-    function addKVRow(k, v, isLast) {
-      var rh = 44;
-      moreScroll.addSubview_(makeLabel([15, my, sw * 0.58, rh], k, font(14.5, "reg"), pal.primaryText, 0, 1, 4));
-      moreScroll.addSubview_(makeLabel([sw * 0.58, my, sw * 0.42 - 15, rh], v, font(14.5, "reg"), pal.secondaryText, 2, 1, 4));
-      var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
-      regTap(btn, function () {
-        copyText(v);
-        showToast("Copied " + k);
+      var backH = 42;
+      var backBtn = cls("UIButton").alloc().initWithFrame_([8, 0, 90, backH]);
+      backBtn.setTitle_forState_("‹ Back", 0);
+      backBtn.setTitleColor_forState_(pal.tintBlue, 0);
+      safe(function () { backBtn.titleLabel().setFont_(font(16, "med")); });
+      regTap(backBtn, function () {
+        moreScroll.setHidden_(true);
+        mainScroll.setHidden_(false);
       });
-      moreScroll.addSubview_(btn);
-      my += rh;
-      moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
-    }
+      moreScroll.addSubview_(backBtn);
 
-    function addStringListSection(title, items) {
-      if (!items || items.length === 0) return;
-      addMoreSectionHeader(title + " (" + items.length + ")");
-      for (var i = 0; i < items.length; i++) {
-        (function (val, isLast) {
-          var rh = 40;
-          moreScroll.addSubview_(makeLabel([15, my, sw - 30, rh], val, font(13.5, "reg"), pal.primaryText, 0, 1, 5));
-          var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
-          regTap(btn, function () {
-            copyText(val);
-            showToast("Copied");
-          });
-          moreScroll.addSubview_(btn);
-          my += rh;
-          moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
-        })(items[i], i === items.length - 1);
+      var moreTitle = makeLabel([90, 0, sw - 180, backH], "More Info", font(15.5, "semi"), pal.primaryText, 1, 1);
+      moreScroll.addSubview_(moreTitle);
+      my += backH;
+      moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
+
+      function addMoreSectionHeader(title) {
+        my += 14;
+        var h = makeLabel([15, my, sw - 30, 18], title.toUpperCase(), font(12.5, "reg"), pal.headerText, 0, 1);
+        moreScroll.addSubview_(h);
+        my += 22;
+        moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
       }
+
+      function addKVRow(k, v, isLast) {
+        var rh = 44;
+        moreScroll.addSubview_(makeLabel([15, my, sw * 0.58, rh], k, font(14.5, "reg"), pal.primaryText, 0, 1, 4));
+        moreScroll.addSubview_(makeLabel([sw * 0.58, my, sw * 0.42 - 15, rh], v, font(14.5, "reg"), pal.secondaryText, 2, 1, 4));
+        var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
+        regTap(btn, function () {
+          copyText(v);
+          showToast("Copied " + k);
+        });
+        moreScroll.addSubview_(btn);
+        my += rh;
+        moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
+      }
+
+      function addStringListSection(title, items) {
+        if (!items || items.length === 0) return;
+        addMoreSectionHeader(title + " (" + items.length + ")");
+        for (var i = 0; i < items.length; i++) {
+          (function (val, isLast) {
+            var rh = 40;
+            moreScroll.addSubview_(makeLabel([15, my, sw - 30, rh], val, font(13.5, "reg"), pal.primaryText, 0, 1, 5));
+            var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
+            regTap(btn, function () {
+              copyText(val);
+              showToast("Copied");
+            });
+            moreScroll.addSubview_(btn);
+            my += rh;
+            moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
+          })(items[i], i === items.length - 1);
+        }
+      }
+
+      addMoreSectionHeader("Versions");
+      addKVRow("Internal Version", mi.internalVersion, false);
+      addKVRow("Minimum iOS Version", mi.minimumOSVersion, false);
+      addKVRow("Platform Build Version", mi.platformVersion, true);
+
+      addStringListSection("URL Schemes", mi.urlSchemes);
+      addStringListSection("Queries Schemes", mi.queriesSchemes);
+      addStringListSection("Activity Types", mi.activityTypes);
+      addStringListSection("Background Modes", mi.backgroundModes);
+      addStringListSection("Entitlements", mi.entitlements);
+
+      my += 34;
+      moreScroll.setContentSize_([sw, Math.max(my, bodyH + 1)]);
     }
 
-    addMoreSectionHeader("Versions");
-    addKVRow("Internal Version", data.internalVersion, false);
-    addKVRow("Minimum iOS Version", data.minimumOSVersion, false);
-    addKVRow("Platform Build Version", data.platformVersion, true);
-
-    addStringListSection("URL Schemes", data.urlSchemes);
-    addStringListSection("Queries Schemes", data.queriesSchemes);
-    addStringListSection("Activity Types", data.activityTypes);
-    addStringListSection("Background Modes", data.backgroundModes);
-    addStringListSection("Entitlements", data.entitlements);
-
-    my += 34;
-    moreScroll.setContentSize_([sw, Math.max(my, bodyH + 1)]);
-
+    // Show window IMMEDIATELY
     host.addSubview_(overlay);
     win.setHidden_(false);
     safe(function () { win.makeKeyAndVisible(); });
     log("[AppData] presented sheet for " + bid + " (" + sw + "x" + sh + ", scene=" + (scene ? "yes" : "no") + ")");
+
+    // Populate cache item count right after sheet is on screen
+    if (data.dataPath) {
+      after(0.05, function () {
+        if (!activeOverlay) return;
+        var cnt = dirItemCount(data.dataPath + "/Library/Caches") + dirItemCount(data.dataPath + "/tmp");
+        data.cacheItems = cnt;
+        safe(function () { cacheItemRef.detailLbl.setText_(cnt + " items"); });
+      });
+    }
   }
 
   // ---- Shortcut Item Builder (verified MilkyWay iOS 27.0.1 pattern) ----
@@ -1093,7 +1110,7 @@
         var preImg = getIconImage(iconView);
         log("[AppData] tapped shortcut for " + bid);
         if (bid) {
-          after(0.12, function () { presentAppDataSheet(iconView, bid, preImg); });
+          after(0.02, function () { presentAppDataSheet(iconView, bid, preImg); });
         }
         return false;
       }
@@ -1107,7 +1124,7 @@
         var preImg = getIconImage(iconView);
         log("[AppData] activated shortcut for " + targetBid);
         if (targetBid) {
-          after(0.12, function () { presentAppDataSheet(iconView, targetBid, preImg); });
+          after(0.02, function () { presentAppDataSheet(iconView, targetBid, preImg); });
         }
         return;
       }
