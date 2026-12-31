@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.2.3";
+  var VER = "1.2.4";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -626,188 +626,6 @@
     return removed;
   }
 
-  function calcDirSize(dirPath, budget) {
-    if (!dirPath) return 0;
-    var total = 0;
-    safe(function () {
-      var fm = cls("NSFileManager").defaultManager();
-      if (!fm || !fm.fileExistsAtPath_(dirPath)) return;
-      var queue = [{ path: dirPath, depth: 0 }];
-      var head = 0;
-      var maxDepth = 8;
-      var deadline = budget.deadline || (Date.now() + 220);
-      while (head < queue.length) {
-        if (budget.count >= budget.max || Date.now() > deadline) {
-          budget.capped = true;
-          return;
-        }
-        var cur = queue[head++];
-        var items = safe(function () {
-          return fm.contentsOfDirectoryAtPath_error_(cur.path, 0);
-        }, null);
-        if (!items) continue;
-        var count = arrLen(items);
-        for (var i = 0; i < count; i++) {
-          if (budget.count >= budget.max || Date.now() > deadline) {
-            budget.capped = true;
-            return;
-          }
-          var name = cleanStr(strVal(arrAt(items, i)));
-          if (!name || name === "." || name === "..") continue;
-          var full = cur.path + "/" + name;
-          budget.count++;
-          var attrs = safe(function () {
-            return fm.attributesOfItemAtPath_error_(full, 0);
-          }, null);
-          if (!attrs) continue;
-          var ftype = safe(function () {
-            return hasSel(attrs, "fileType") ? strVal(attrs.fileType()) : "";
-          }, "");
-          if (!ftype) ftype = safe(function () { return strVal(dictGet(attrs, "NSFileType")); }, "");
-          if (ftype === "NSFileTypeDirectory") {
-            if (cur.depth < maxDepth) queue.push({ path: full, depth: cur.depth + 1 });
-            continue;
-          }
-          var sz = safe(function () {
-            return hasSel(attrs, "fileSize") ? numVal(attrs.fileSize()) : 0;
-          }, 0);
-          if (sz <= 0) {
-            sz = safe(function () { return numVal(dictGet(attrs, "NSFileSize")); }, 0);
-          }
-          if (sz > 0) total += sz;
-        }
-      }
-    });
-    return total;
-  }
-
-  function normContainerPath(p) {
-    if (!p) return "";
-    if (p.indexOf("/var/") === 0) return "/private" + p;
-    return p;
-  }
-
-  function calcDirSizeEnum(dirPath, budget) {
-    if (!dirPath) return 0;
-    var total = 0;
-    safe(function () {
-      var fm = cls("NSFileManager").defaultManager();
-      if (!fm || !fm.fileExistsAtPath_(dirPath)) return;
-      var en = hasSel(fm, "enumeratorAtPath:") ? fm.enumeratorAtPath_(dirPath) : null;
-      if (!en) return;
-      var deadline = budget.deadline || (Date.now() + 220);
-      while (budget.count < budget.max && Date.now() <= deadline) {
-        var rel = cleanStr(strVal(en.nextObject()));
-        if (!rel) break;
-        budget.count++;
-        var attrs = safe(function () {
-          return hasSel(en, "fileAttributes") ? en.fileAttributes() : fm.attributesOfItemAtPath_error_(dirPath + "/" + rel, 0);
-        }, null);
-        if (!attrs) continue;
-        var ftype = safe(function () {
-          return hasSel(attrs, "fileType") ? strVal(attrs.fileType()) : strVal(dictGet(attrs, "NSFileType"));
-        }, "");
-        if (ftype === "NSFileTypeDirectory") continue;
-        var sz = safe(function () {
-          return hasSel(attrs, "fileSize") ? numVal(attrs.fileSize()) : 0;
-        }, 0);
-        if (sz <= 0) sz = safe(function () { return numVal(dictGet(attrs, "NSFileSize")); }, 0);
-        if (sz > 0) total += sz;
-      }
-      if (budget.count >= budget.max || Date.now() > deadline) budget.capped = true;
-    });
-    return total;
-  }
-
-  function startAsyncCacheScan(dataPath, appGroups, myGen, onDone) {
-    var roots = [];
-    var dp = normContainerPath(dataPath);
-    if (dp) {
-      roots.push(dp + "/Library/Caches");
-      roots.push(dp + "/tmp");
-    }
-    if (appGroups && appGroups.length > 0) {
-      for (var i = 0; i < appGroups.length; i++) {
-        if (appGroups[i] && appGroups[i].path) {
-          roots.push(normContainerPath(appGroups[i].path) + "/Library/Caches");
-        }
-      }
-    }
-    if (roots.length === 0) {
-      onDone({ bytes: 0, files: 0, capped: false, dirReadOk: false });
-      return;
-    }
-
-    var fm = safe(function () { return cls("NSFileManager").defaultManager(); }, null);
-    if (!fm) {
-      onDone({ bytes: 0, files: 0, capped: false, dirReadOk: false });
-      return;
-    }
-
-    var queue = [];
-    for (var r = 0; r < roots.length; r++) queue.push({ path: roots[r], depth: 0 });
-    var qHead = 0;
-    var curDir = null;
-    var curItems = null;
-    var curIdx = 0;
-    var curCount = 0;
-    var totalBytes = 0;
-    var scanned = 0;
-    var maxFiles = 1500;
-    var maxDepth = 8;
-    var dirReadOk = false;
-    var capped = false;
-    var startMs = Date.now();
-
-    function step() {
-      if (sheetGen !== myGen || !activeOverlay) return;
-      var ops = 0;
-      while (ops < 40) {
-        if (scanned >= maxFiles || (Date.now() - startMs) > 1200) {
-          capped = true;
-          onDone({ bytes: totalBytes, files: scanned, capped: capped, dirReadOk: dirReadOk });
-          return;
-        }
-        if (!curItems || curIdx >= curCount) {
-          if (qHead >= queue.length) {
-            onDone({ bytes: totalBytes, files: scanned, capped: capped, dirReadOk: dirReadOk });
-            return;
-          }
-          curDir = queue[qHead++];
-          curItems = safe(function () { return fm.contentsOfDirectoryAtPath_error_(curDir.path, 0); }, null);
-          if (!curItems) {
-            ops++;
-            continue;
-          }
-          dirReadOk = true;
-          curCount = arrLen(curItems);
-          curIdx = 0;
-          ops++;
-          continue;
-        }
-        var name = cleanStr(strVal(arrAt(curItems, curIdx++)));
-        ops++;
-        if (!name || name === "." || name === "..") continue;
-        scanned++;
-        var full = curDir.path + "/" + name;
-        var attrs = safe(function () { return fm.attributesOfItemAtPath_error_(full, 0); }, null);
-        if (!attrs) continue;
-        var ftype = safe(function () { return strVal(attrs.fileType()); }, "");
-        if (!ftype) ftype = safe(function () { return strVal(dictGet(attrs, "NSFileType")); }, "");
-        if (ftype === "NSFileTypeDirectory") {
-          if (curDir.depth < maxDepth) queue.push({ path: full, depth: curDir.depth + 1 });
-          continue;
-        }
-        var sz = safe(function () { return numVal(attrs.fileSize()); }, 0);
-        if (sz <= 0) sz = safe(function () { return numVal(dictGet(attrs, "NSFileSize")); }, 0);
-        if (sz > 0) totalBytes += sz;
-      }
-      after(0.02, step);
-    }
-
-    after(0.04, step);
-  }
-
   function extractGroupsFromDict(dict, outList, seen) {
     if (!dict) return;
     safe(function () {
@@ -992,9 +810,7 @@
       return !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
     }, false);
 
-    var cacheInfo = { bytes: 0, files: 0, capped: false, readable: false };
     var dataSizeBytes = dynamicBytes;
-    var dataSizeCapped = false;
 
     var iconImg = getIconImage(iconView, bid);
 
@@ -1009,7 +825,7 @@
       " data=" + (dataPath ? "ok" : "none") +
       " groups=" + appGroups.length +
       " disk=" + staticBytes + "/" + dynamicBytes +
-      " cache=" + cacheInfo.bytes + (cacheInfo.capped ? "+" : "") + "(" + cacheInfo.files + ",r=" + (cacheInfo.readable ? 1 : 0) + ")" +
+
       " icon=" + (iconImg ? 1 : 0));
 
     return {
@@ -1023,10 +839,6 @@
       staticBytes: staticBytes,
       dynamicBytes: dynamicBytes,
       dataSizeBytes: dataSizeBytes,
-      dataSizeCapped: dataSizeCapped,
-      cacheBytes: cacheInfo.bytes,
-      cacheCapped: cacheInfo.capped,
-      cacheReadable: cacheInfo.readable,
       badgeCount: getBadgeCount(sbApp),
       hasAppStoreApp: itemID > 0,
       itemID: itemID,
@@ -1188,7 +1000,10 @@
       activeOverlay = null;
     }
     if (sheetWindow) {
+      safe(function () { sheetWindow.setUserInteractionEnabled_(false); });
+      safe(function () { sheetWindow.setAlpha_(0.0); });
       safe(function () { sheetWindow.setHidden_(true); });
+      safe(function () { sheetWindow.setFrame_([0, 0, 0, 0]); });
     }
   }
 
@@ -1356,9 +1171,12 @@
       if (isDismissing) return;
       isDismissing = true;
       var closingGen = myGen;
+      // Release touches to SpringBoard IMMEDIATELY so the screen is never blocked
+      safe(function () { if (sheetWindow) sheetWindow.setUserInteractionEnabled_(false); });
       safe(function () { dismissScroll.setUserInteractionEnabled_(false); });
       safe(function () { dismissScroll.setContentOffset_animated_([0, 0], true); });
-      after(0.28, function () {
+      safe(function () { scrimView.setAlpha_(0.0); });
+      after(0.24, function () {
         if (sheetGen === closingGen) dismissSheet();
       });
     }
@@ -1586,7 +1404,7 @@
     var manageCard = makeGlassCard(y, barH + moreRowH);
     mainScroll.addSubview_(manageCard);
 
-    var colW = cardW / 5;
+    var colW = cardW / 4;
     var clearDataConfirm = false;
     var offloadConfirm = false;
 
@@ -1644,41 +1462,12 @@
       showToast("Badge cleared");
     });
 
-    // 2. Clear Caches
-    var cacheDetailStr = !data.dataPath ? "N/A" : "...";
+    // 2. Clear App Data (2-tap confirm)
     var dataDetailStr = !data.dataPath
       ? "0 B"
-      : (data.dataSizeBytes > 0 ? (formatBytes(data.dataSizeBytes) + (data.dataSizeCapped ? "+" : "")) : "0 B");
-    var dataActionItem = null;
+      : (data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "0 B");
 
-    var cacheActionItem = addActionBarItem(1, "Clear\nCaches", cacheDetailStr, ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
-      var clearedBytes = data.cacheBytes || 0;
-      var n = 0;
-      if (data.dataPath) {
-        n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
-        n += deleteContentsOfDir(data.dataPath + "/tmp");
-      }
-      if (data.appGroups && data.appGroups.length > 0) {
-        for (var gi = 0; gi < data.appGroups.length; gi++) {
-          if (data.appGroups[gi] && data.appGroups[gi].path) {
-            n += deleteContentsOfDir(data.appGroups[gi].path + "/Library/Caches");
-          }
-        }
-      }
-      data.cacheBytes = 0;
-      data.cacheCapped = false;
-      dLbl.setText_("0 B");
-      if (data.dataSizeBytes > 0 && clearedBytes > 0) {
-        data.dataSizeBytes = Math.max(0, data.dataSizeBytes - clearedBytes);
-        if (dataActionItem && dataActionItem.detailLbl) {
-          safe(function () { dataActionItem.detailLbl.setText_(formatBytes(data.dataSizeBytes)); });
-        }
-      }
-      showToast("Cleared caches (" + n + " items)");
-    });
-
-    // 3. Clear App Data (2-tap confirm)
-    dataActionItem = addActionBarItem(2, "Clear App\nData", dataDetailStr, ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
+    addActionBarItem(1, "Clear App\nData", dataDetailStr, ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
       if (!clearDataConfirm) {
         fireHaptic(1);
         clearDataConfirm = true;
@@ -1689,7 +1478,7 @@
           clearDataConfirm = false;
           if (sheetGen === myGen && activeOverlay) {
             safe(function () {
-              dLbl.setText_(data.dataSizeBytes > 0 ? (formatBytes(data.dataSizeBytes) + (data.dataSizeCapped ? "+" : "")) : "0 B");
+              dLbl.setText_(data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "0 B");
               dLbl.setTextColor_(pal.secondaryText);
             });
           }
@@ -1714,19 +1503,13 @@
         }
       });
       data.dataSizeBytes = 0;
-      data.dataSizeCapped = false;
-      data.cacheBytes = 0;
-      data.cacheCapped = false;
       dLbl.setText_("0 B");
       dLbl.setTextColor_(pal.secondaryText);
-      if (cacheActionItem && cacheActionItem.detailLbl) {
-        safe(function () { cacheActionItem.detailLbl.setText_("0 B"); });
-      }
       showToast("App data cleared (" + n + " items)");
     });
 
-    // 4. Reset Permissions
-    addActionBarItem(3, "Reset\nPermissions", "Reset", ["hand.raised", "lock.open"], false, function (tLbl, dLbl) {
+    // 3. Reset Permissions
+    addActionBarItem(2, "Reset\nPermissions", "Reset", ["hand.raised", "lock.open"], false, function (tLbl, dLbl) {
       var ok = safe(function () {
         var CL = cls("CLLocationManager");
         if (CL && hasSel(CL, "setAuthorizationStatusByType:forBundleIdentifier:")) {
@@ -1739,8 +1522,8 @@
       showToast(ok ? "Permissions reset" : "Permissions reset attempted");
     });
 
-    // 5. Offload App (2-tap confirm)
-    addActionBarItem(4, "Offload\nApp", "", ["icloud.and.arrow.down", "arrow.down.app"], data.isSystemApp, function (tLbl, dLbl) {
+    // 4. Offload App (2-tap confirm)
+    addActionBarItem(3, "Offload\nApp", "", ["icloud.and.arrow.down", "arrow.down.app"], data.isSystemApp, function (tLbl, dLbl) {
       if (!offloadConfirm) {
         fireHaptic(1);
         offloadConfirm = true;
@@ -1966,30 +1749,19 @@
     }
 
     // Show persistent window + smooth native 120Hz CoreAnimation spring entrance + haptic
+    sheetWindow.setFrame_([0, 0, sw, sh]);
+    sheetHost.setFrame_([0, 0, sw, sh]);
+    sheetWindow.setAlpha_(1.0);
+    sheetWindow.setUserInteractionEnabled_(true);
     sheetHost.addSubview_(overlay);
     sheetWindow.setHidden_(false);
     animateSheetEntrance(scrimView, shadowWrap, sheetH);
     fireHaptic(1);
 
-    // Async non-blocking cache size scan
-    if (data.dataPath) {
-      startAsyncCacheScan(data.dataPath, data.appGroups, myGen, function (res) {
-        if (sheetGen !== myGen || !activeOverlay) return;
-        data.cacheBytes = res.bytes;
-        data.cacheCapped = res.capped;
-        var label = res.bytes > 0
-          ? (formatBytes(res.bytes) + (res.capped ? "+" : ""))
-          : (res.dirReadOk ? "0 B" : "Sandbox");
-        if (cacheActionItem && cacheActionItem.detailLbl) {
-          safe(function () { cacheActionItem.detailLbl.setText_(label); });
-        }
-        log("[AppData] cacheScan " + data.bid + " bytes=" + res.bytes + " files=" + res.files + " readOk=" + (res.dirReadOk ? 1 : 0) + " capped=" + (res.capped ? 1 : 0));
-      });
-    }
-
-    // Bulletproof 50ms poller: syncs scrim opacity, snaps back if released early, and ALWAYS closes cleanly
+    // Responsive 45ms poller: tracks velocity + drag distance, snaps back on tiny tugs, and ALWAYS closes cleanly
     var lastAlpha = 1.0;
-    stopDismissPoll = every(0.05, function () {
+    var prevOy = openOffset;
+    stopDismissPoll = every(0.045, function () {
       if (sheetGen !== myGen || !activeOverlay) {
         if (stopDismissPoll) { safe(function () { stopDismissPoll(); }); stopDismissPoll = null; }
         return;
@@ -1997,27 +1769,35 @@
       var off = safe(function () { return dismissScroll.contentOffset(); }, null);
       if (!off || off.length < 2) return;
       var oy = Number(off[1]);
+      var velDown = prevOy - oy;
+      prevOy = oy;
+
       var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
       if (Math.abs(a - lastAlpha) > 0.015) {
         lastAlpha = a;
         safe(function () { scrimView.setAlpha_(a); });
       }
-      if (oy <= 18) {
+
+      // Close immediately once near bottom edge
+      if (oy <= 40) {
         fireHaptic(0);
         dismissSheet();
         return;
       }
       if (isDismissing) return;
+
       var dragging = safe(function () { return !!dismissScroll.isDragging(); }, false);
       if (dragging) {
         snappingBack = false;
         return;
       }
-      if (oy < openOffset * 0.68) {
-        // Released past 32% down -> glide smoothly off bottom and guarantee full window teardown
+
+      var pulledDown = openOffset - oy;
+      // Dismiss if pulled > 110pt OR flicked downward (> 12pt/tick after pulling >= 24pt)
+      if (pulledDown > 110 || (pulledDown > 24 && velDown > 12)) {
         fireHaptic(0);
         smoothDismiss();
-      } else if (oy < openOffset - 2 && !snappingBack) {
+      } else if (pulledDown > 2 && !snappingBack) {
         var decel = safe(function () { return !!dismissScroll.isDecelerating(); }, false);
         if (!decel) {
           snappingBack = true;
