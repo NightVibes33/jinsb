@@ -1,10 +1,10 @@
 {
   "id": "com.nightvibes33.notodayview",
   "name": "NoTodayView 📅",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "author": "ZYN",
   "section": "Home Screen",
-  "description": "Hard-stops swiping past Page 1 into Today View (zero left overscroll or Liquid Glass) on Home Screen and Lock Screen.",
+  "description": "Hard-stops swiping past Page 1 into Today View without locking Page 2 or Spotlight gestures.",
   "prefs": [
     {
       "key": "blockHomeScreen",
@@ -26,7 +26,7 @@
     },
     {
       "kind": "note",
-      "title": "Hard-stops left swipe on Page 1 so Today View & Liquid Glass never trigger. Switch off anytime to restore."
+      "title": "Hard-stops rightward swipe on Page 1 cleanly without locking scroll or Spotlight. Switch off anytime to restore."
     }
   ]
 }
