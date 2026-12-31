@@ -1,0 +1,32 @@
+{
+  "id": "com.nightvibes33.notodayview",
+  "name": "NoTodayView 📅",
+  "version": "1.0.0",
+  "author": "ZYN",
+  "section": "Home Screen",
+  "description": "Blocks swiping left on page 1 into the Today View widget screen on the Home Screen and Lock Screen.",
+  "prefs": [
+    {
+      "key": "blockHomeScreen",
+      "title": "Block Home Screen Today View",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "blockLockScreen",
+      "title": "Block Lock Screen Today View",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "hideTodayView",
+      "title": "Hide Today View container if loaded",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "kind": "note",
+      "title": "Disables swiping right into Today View on iOS 27. Switch off anytime to restore."
+    }
+  ]
+}
