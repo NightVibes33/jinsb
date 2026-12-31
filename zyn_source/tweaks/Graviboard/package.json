@@ -1,7 +1,7 @@
 {
   "id": "com.nightvibes33.graviboard",
   "name": "Graviboard",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "NightVibes33 (ZYN)",
   "description": "Real-time 120Hz Home Screen icon gravity, collisions, tilt physics, and finger gravity powered by UIKit Dynamics (inspired by Graviboard & Kritanta's Gravitation). Shake or tap the Liquid Glass pill to drop icons; shake again, tap Reset, or swipe pages to spring them cleanly back into place.",
   "minIOS": "16.0",
@@ -35,14 +35,22 @@
       "key": "gravity",
       "type": "choice",
       "label": "Gravity Strength",
-      "choices": ["Moon", "Earth", "Heavy"],
+      "choices": [
+        "Moon",
+        "Earth",
+        "Heavy"
+      ],
       "default": "Earth"
     },
     {
       "key": "bounce",
       "type": "choice",
       "label": "Bounciness",
-      "choices": ["Low", "Medium", "Super Bouncy"],
+      "choices": [
+        "Low",
+        "Medium",
+        "Super Bouncy"
+      ],
       "default": "Medium"
     },
     {
