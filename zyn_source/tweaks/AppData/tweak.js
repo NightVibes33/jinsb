@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.2.4";
+  var VER = "1.2.5";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -1758,17 +1758,29 @@
     animateSheetEntrance(scrimView, shadowWrap, sheetH);
     fireHaptic(1);
 
-    // Responsive 45ms poller: tracks velocity + drag distance, snaps back on tiny tugs, and ALWAYS closes cleanly
+    function readScrollY() {
+      var b = safe(function () { return dismissScroll.bounds(); }, null);
+      if (b && b.length >= 2 && !isNaN(Number(b[1]))) return Number(b[1]);
+      var off = safe(function () { return dismissScroll.contentOffset(); }, null);
+      if (off && off.length >= 2 && !isNaN(Number(off[1]))) return Number(off[1]);
+      return null;
+    }
+
+    // Responsive 40ms poller: reads bounds().y (proven reliable in jinsb), closes INSTANTLY at bottom
     var lastAlpha = 1.0;
     var prevOy = openOffset;
-    stopDismissPoll = every(0.045, function () {
+    var loggedOnce = false;
+    stopDismissPoll = every(0.04, function () {
       if (sheetGen !== myGen || !activeOverlay) {
         if (stopDismissPoll) { safe(function () { stopDismissPoll(); }); stopDismissPoll = null; }
         return;
       }
-      var off = safe(function () { return dismissScroll.contentOffset(); }, null);
-      if (!off || off.length < 2) return;
-      var oy = Number(off[1]);
+      var oy = readScrollY();
+      if (oy === null) return;
+      if (!loggedOnce) {
+        loggedOnce = true;
+        log("[AppData] scrollPoll active oy=" + Math.round(oy) + " openOffset=" + openOffset);
+      }
       var velDown = prevOy - oy;
       prevOy = oy;
 
@@ -1778,8 +1790,8 @@
         safe(function () { scrimView.setAlpha_(a); });
       }
 
-      // Close immediately once near bottom edge
-      if (oy <= 40) {
+      // Close INSTANTLY as soon as swiped down near the bottom (even before lifting finger)
+      if (oy <= 140) {
         fireHaptic(0);
         dismissSheet();
         return;
@@ -1793,8 +1805,8 @@
       }
 
       var pulledDown = openOffset - oy;
-      // Dismiss if pulled > 110pt OR flicked downward (> 12pt/tick after pulling >= 24pt)
-      if (pulledDown > 110 || (pulledDown > 24 && velDown > 12)) {
+      // Dismiss smoothly if released after pulling > 95pt OR flicking downward
+      if (pulledDown > 95 || (pulledDown > 22 && velDown > 10)) {
         fireHaptic(0);
         smoothDismiss();
       } else if (pulledDown > 2 && !snappingBack) {
