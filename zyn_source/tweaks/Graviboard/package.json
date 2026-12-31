@@ -1,27 +1,11 @@
 {
   "id": "com.nightvibes33.graviboard",
   "name": "Graviboard",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "ZYN",
   "section": "Home Screen",
-  "description": "120Hz Home Screen icon gravity, collisions, tilt physics, Dock gravity, Liquid Glass Pop/Reset pill, and spring snap-back for iOS 27 (built from scratch on UIKit Dynamics).",
+  "description": "Pure 120Hz Home Screen icon gravity, collisions, tilt physics, Dock gravity, shake-to-bounce, Zero-G mode, and spring snap-back for iOS 27 — zero screen clutter.",
   "prefs": [
-    {
-      "key": "mode",
-      "kind": "choice",
-      "title": "Activation Mode",
-      "options": [
-        "Always On",
-        "Shake / Pill Only"
-      ],
-      "default": "Always On"
-    },
-    {
-      "key": "showPill",
-      "kind": "switch",
-      "title": "Liquid Glass Control Pill",
-      "default": true
-    },
     {
       "key": "includeDock",
       "kind": "switch",
@@ -35,16 +19,22 @@
       "default": true
     },
     {
-      "key": "shakeAction",
-      "kind": "switch",
-      "title": "Shake to Pop / Toggle",
-      "default": true
-    },
-    {
       "key": "allowsRotation",
       "kind": "switch",
       "title": "Allows Rotation",
       "default": true
+    },
+    {
+      "key": "shakeBounce",
+      "kind": "switch",
+      "title": "Shake to Bounce Icons",
+      "default": true
+    },
+    {
+      "key": "zeroG",
+      "kind": "switch",
+      "title": "Zero-G Float Mode",
+      "default": false
     },
     {
       "key": "magnitude",
@@ -68,7 +58,7 @@
       "key": "friction",
       "kind": "slider",
       "title": "Friction",
-      "default": 0.15,
+      "default": 0.12,
       "min": 0.0,
       "max": 1.0,
       "step": 0.05
@@ -77,7 +67,7 @@
       "key": "resistance",
       "kind": "slider",
       "title": "Air Resistance",
-      "default": 0.05,
+      "default": 0.02,
       "min": 0.0,
       "max": 1.0,
       "step": 0.05
@@ -86,14 +76,14 @@
       "key": "angularResistance",
       "kind": "slider",
       "title": "Spin Damping",
-      "default": 0.05,
+      "default": 0.02,
       "min": 0.0,
       "max": 1.0,
       "step": 0.05
     },
     {
       "kind": "note",
-      "title": "Always On drops icons automatically whenever you're on the Home Screen, springs them back cleanly when you swipe pages or open an app, and lets you shake or tap Pop to bounce them. Turn off the tweak anytime to restore icons."
+      "title": "Icons fall, collide, and slide with your phone's tilt automatically on the Home Screen. Shake to bounce them, swipe pages to spring them cleanly back, or toggle off anytime to restore."
     }
   ]
 }
