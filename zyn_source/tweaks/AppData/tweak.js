@@ -4,7 +4,7 @@
 // MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.2";
+  var VER = "1.0.3";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -41,18 +41,53 @@
     return safe(function () { return Number(v.doubleValue()) || 0; }, 0);
   }
 
+  function arrLen(arr) {
+    if (!arr) return 0;
+    if (Array.isArray(arr)) return arr.length;
+    return safe(function () { return numVal(arr.count()); }, 0);
+  }
+
+  function arrAt(arr, i) {
+    if (!arr) return null;
+    if (Array.isArray(arr)) return arr[i];
+    return safe(function () { return arr.objectAtIndex_(i); }, null);
+  }
+
+  function dictKeys(dict) {
+    if (!dict) return [];
+    if (typeof dict === "object" && !hasSel(dict, "allKeys")) {
+      return Object.keys(dict);
+    }
+    return safe(function () {
+      var ks = dict.allKeys();
+      var out = [];
+      var c = arrLen(ks);
+      for (var i = 0; i < c; i++) {
+        var s = strVal(arrAt(ks, i));
+        if (s) out.push(s);
+      }
+      return out;
+    }, []);
+  }
+
+  function dictGet(dict, key) {
+    if (!dict) return null;
+    if (typeof dict === "object" && !hasSel(dict, "objectForKey:")) {
+      return dict[key];
+    }
+    return safe(function () { return dict.objectForKey_(key); }, null);
+  }
+
   function nsArrayToJs(arr, maxItems) {
     var out = [];
     if (!arr) return out;
     var cap = maxItems || 100;
-    safe(function () {
-      var c = numVal(arr.count());
-      if (c > cap) c = cap;
-      for (var i = 0; i < c; i++) {
-        var s = strVal(arr.objectAtIndex_(i));
-        if (s) out.push(s);
-      }
-    });
+    var c = arrLen(arr);
+    if (c > cap) c = cap;
+    for (var i = 0; i < c; i++) {
+      var s = strVal(arrAt(arr, i));
+      if (s) out.push(s);
+    }
     return out;
   }
 
@@ -267,16 +302,16 @@
       if (!fm.fileExistsAtPath_(path)) return 0;
       var subpaths = fm.subpathsAtPath_(path);
       if (!subpaths) return 0;
-      var count = numVal(subpaths.count());
+      var count = arrLen(subpaths);
       if (count > 2500) count = 2500;
       var total = 0;
       for (var i = 0; i < count; i++) {
-        var rel = strVal(subpaths.objectAtIndex_(i));
+        var rel = strVal(arrAt(subpaths, i));
         if (!rel) continue;
         var full = path + "/" + rel;
         var attrs = fm.attributesOfItemAtPath_error_(full, null);
         if (attrs) {
-          var fsize = attrs.objectForKey_("NSFileSize");
+          var fsize = dictGet(attrs, "NSFileSize");
           if (fsize) total += numVal(fsize);
         }
       }
@@ -292,9 +327,9 @@
       if (!fm.fileExistsAtPath_(path)) return;
       var items = fm.contentsOfDirectoryAtPath_error_(path, null);
       if (!items) return;
-      var count = numVal(items.count());
+      var count = arrLen(items);
       for (var i = 0; i < count; i++) {
-        var name = strVal(items.objectAtIndex_(i));
+        var name = strVal(arrAt(items, i));
         if (!name || name === "." || name === "..") continue;
         if (fm.removeItemAtPath_error_(path + "/" + name, null)) removed++;
       }
@@ -349,13 +384,11 @@
       if (!proxy || !hasSel(proxy, "groupContainerURLs")) return;
       var dict = proxy.groupContainerURLs();
       if (!dict) return;
-      var keys = dict.allKeys();
-      if (!keys) return;
-      var count = numVal(keys.count());
-      for (var i = 0; i < count; i++) {
-        var k = strVal(keys.objectAtIndex_(i));
-        var u = dict.objectForKey_(k);
-        var p = u ? strVal(u.path()) : "";
+      var keys = dictKeys(dict);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var u = dictGet(dict, k);
+        var p = u ? (typeof u === "string" ? u : safe(function () { return strVal(u.path()); }, strVal(u))) : "";
         if (k && p) appGroups.push({ id: k, path: p });
       }
       appGroups.sort(function (a, b) {
@@ -401,8 +434,8 @@
     safe(function () {
       if (proxy && hasSel(proxy, "entitlements")) {
         var ent = proxy.entitlements();
-        if (ent && hasSel(ent, "allKeys")) {
-          entitlements = nsArrayToJs(ent.allKeys(), 80);
+        if (ent) {
+          entitlements = dictKeys(ent).slice(0, 80);
           entitlements.sort();
         }
       }
@@ -412,31 +445,27 @@
       safe(function () {
         var plist = cls("NSDictionary").dictionaryWithContentsOfFile_(bundlePath + "/Info.plist");
         if (!plist) return;
-        var minOS = plist.objectForKey_("MinimumOSVersion");
+        var minOS = dictGet(plist, "MinimumOSVersion");
         if (minOS) minimumOSVersion = strVal(minOS);
-        var iv = plist.objectForKey_("CFBundleVersion");
+        var iv = dictGet(plist, "CFBundleVersion");
         if (iv) internalVersion = strVal(iv);
-        var pv = plist.objectForKey_("DTPlatformVersion");
+        var pv = dictGet(plist, "DTPlatformVersion");
         if (pv) platformVersion = strVal(pv);
         if (!platformVersion) {
-          var pb = plist.objectForKey_("DTPlatformBuild");
+          var pb = dictGet(plist, "DTPlatformBuild");
           if (pb) platformVersion = strVal(pb);
         }
-        var urlTypes = plist.objectForKey_("CFBundleURLTypes");
-        if (urlTypes && hasSel(urlTypes, "count")) {
-          var tc = numVal(urlTypes.count());
-          for (var ti = 0; ti < tc; ti++) {
-            var ut = urlTypes.objectAtIndex_(ti);
-            if (ut && hasSel(ut, "objectForKey_")) {
-              var sc = ut.objectForKey_("CFBundleURLSchemes");
-              var arr = nsArrayToJs(sc, 40);
-              for (var si = 0; si < arr.length; si++) urlSchemes.push(arr[si]);
-            }
-          }
+        var urlTypes = dictGet(plist, "CFBundleURLTypes");
+        var tc = arrLen(urlTypes);
+        for (var ti = 0; ti < tc; ti++) {
+          var ut = arrAt(urlTypes, ti);
+          var sc = dictGet(ut, "CFBundleURLSchemes");
+          var arr = nsArrayToJs(sc, 40);
+          for (var si = 0; si < arr.length; si++) urlSchemes.push(arr[si]);
         }
-        queriesSchemes = nsArrayToJs(plist.objectForKey_("LSApplicationQueriesSchemes"), 60);
-        activityTypes = nsArrayToJs(plist.objectForKey_("NSUserActivityTypes"), 40);
-        backgroundModes = nsArrayToJs(plist.objectForKey_("UIBackgroundModes"), 30);
+        queriesSchemes = nsArrayToJs(dictGet(plist, "LSApplicationQueriesSchemes"), 60);
+        activityTypes = nsArrayToJs(dictGet(plist, "NSUserActivityTypes"), 40);
+        backgroundModes = nsArrayToJs(dictGet(plist, "UIBackgroundModes"), 30);
       });
     }
 
@@ -994,11 +1023,20 @@
       if (!res) {
         return cls("NSArray").arrayWithObject_(adItem);
       }
-      var count = numVal(res.count());
+      var count = arrLen(res);
       for (var i = 0; i < count; i++) {
-        if (isAppDataItem(res.objectAtIndex_(i))) return res;
+        if (isAppDataItem(arrAt(res, i))) return res;
       }
-      return res.arrayByAddingObject_(adItem);
+      if (!Array.isArray(res) && hasSel(res, "arrayByAddingObject:")) {
+        return res.arrayByAddingObject_(adItem);
+      }
+      var ma = cls("NSMutableArray").array();
+      for (var j = 0; j < count; j++) {
+        var el = arrAt(res, j);
+        if (el) ma.addObject_(el);
+      }
+      ma.addObject_(adItem);
+      return ma;
     } catch (e) {
       log("[AppData] append error: " + String(e));
       return res;
