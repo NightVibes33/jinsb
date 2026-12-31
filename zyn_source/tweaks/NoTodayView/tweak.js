@@ -1,8 +1,5 @@
-// NoTodayView 1.0.3 - Native UIScrollView hard-stop + anti-lock fix
-// Stops rapid right->left->left combos from slipping into Today View AND fixes scroll locking:
-// 1. Disables overscroll bounce on the root SBIconScrollView (+ negative left contentInset if Page 0 is Today View)
-// 2. Removes the 5s layout-thrashing timer
-// 3. Tightens gestureRecognizerShouldBegin: to intentional rightward pans only (no Page 2 / Spotlight lock)
+// NoTodayView 1.0.4 - Clean hard-stop without touching keyboard, Spotlight, or contentInset
+// Uses direct bounces=false on the root SBIconScrollView + clean rightward-only pan block on Page 1.
 
 let active = true;
 let loggedOnce = false;
@@ -10,7 +7,6 @@ const hookedList = [];
 const savedOverscroll = new Map();
 let savedBounces = null;
 let savedAlwaysBounceH = null;
-let savedInset = null;
 let cachedRootFolderView = null;
 let cachedRootScrollView = null;
 
@@ -114,21 +110,6 @@ function isRootScrollView(sv) {
   return false;
 }
 
-function getFirstPageOffsetX(rfv, sv) {
-  try {
-    if (rfv && sv && rfv.respondsToSelector_("firstIconPageIndex") && rfv.respondsToSelector_("minimumPageIndex")) {
-      const first = rfv.firstIconPageIndex();
-      const min = rfv.minimumPageIndex();
-      const bounds = sv.bounds();
-      const pageW = bounds ? bounds[2] : 0;
-      if (typeof first === "number" && typeof min === "number" && first > min && pageW > 0) {
-        return (first - min) * pageW;
-      }
-    }
-  } catch (e) {}
-  return 0;
-}
-
 function isOnFirstHomePage(scrollView) {
   const rfv = cachedRootFolderView || getRootFolderView();
   if (rfv) {
@@ -144,9 +125,8 @@ function isOnFirstHomePage(scrollView) {
   }
   try {
     const off = scrollView.contentOffset();
-    const minX = getFirstPageOffsetX(rfv, scrollView);
     if (off && typeof off[0] === "number") {
-      return off[0] <= minX + 4;
+      return off[0] <= 4;
     }
   } catch (e) {}
   return false;
@@ -211,16 +191,14 @@ function hideViewSafe(v, hide) {
   }
 }
 
-function applyScrollBoundary(rfv, sv, block) {
+function applyScrollBounces(sv, block) {
   if (!sv) return "no-sv";
-  let info = "";
   try {
     if (savedBounces === null) {
       savedBounces = !!sv.bounces();
       try { whenGone(sv, "setBounces:", savedBounces ? 1 : 0); } catch (e) {}
     }
     sv.setBounces_(block ? false : savedBounces);
-    info += "bounces=" + (block ? "0" : (savedBounces ? "1" : "0"));
   } catch (e) {}
 
   try {
@@ -233,23 +211,7 @@ function applyScrollBoundary(rfv, sv, block) {
     }
   } catch (e) {}
 
-  // If Today View is Page 0 inside the scrollView (firstIconPageIndex > minimumPageIndex),
-  // clamp left contentInset so UIKit natively stops at Page 1 even during rapid swipes
-  try {
-    const firstX = getFirstPageOffsetX(rfv, sv);
-    if (firstX > 0) {
-      if (savedInset === null) {
-        savedInset = sv.contentInset() || [0, 0, 0, 0];
-      }
-      if (block) {
-        sv.setContentInset_([savedInset[0], -firstX, savedInset[2], savedInset[3]]);
-      } else {
-        sv.setContentInset_(savedInset);
-      }
-      info += ",insetL=" + (block ? -firstX : savedInset[1]);
-    }
-  } catch (e) {}
-  return info;
+  return "bounces=" + (block ? "0" : "1");
 }
 
 function apply(on) {
@@ -265,7 +227,7 @@ function apply(on) {
   const sv = cachedRootScrollView;
 
   if (sv) {
-    scrollInfo = applyScrollBoundary(rfv, sv, blockHome);
+    scrollInfo = applyScrollBounces(sv, blockHome);
   }
 
   if (rfc) {
@@ -315,7 +277,7 @@ function apply(on) {
       } catch (e) {}
     }
     log(
-      "[NoTodayView] 1.0.3",
+      "[NoTodayView] 1.0.4",
       device.model,
       "iOS",
       device.system,
@@ -332,16 +294,7 @@ function apply(on) {
 }
 
 function installHooks() {
-  // 1. Keep root SBIconScrollView bounces disabled if SpringBoard tries to re-enable it
-  safeHook("SBIconScrollView", "setBounces:", (self, orig, b) => {
-    if (active && !!pref("blockHomeScreen") && isRootScrollView(self)) {
-      orig(false);
-      return;
-    }
-    orig(b);
-  });
-
-  // 2. Clean hard-stop on intentional rightward horizontal pan from Page 1
+  // 1. Clean hard-stop ONLY on intentional rightward horizontal pan from Page 1
   safeHook("SBIconScrollView", "gestureRecognizerShouldBegin:", (self, orig, gr) => {
     if (active && !!pref("blockHomeScreen") && isRootScrollView(self)) {
       try {
@@ -354,30 +307,8 @@ function installHooks() {
     return orig(gr);
   });
 
-  // 2b. Clamp page index so rapid right->left->left never lands on page < firstIconPageIndex
-  safeHook("SBRootFolderView", "setCurrentPageIndex:animated:", (self, orig, idx, animated) => {
-    if (active && !!pref("blockHomeScreen")) {
-      try {
-        if (self.respondsToSelector_("firstIconPageIndex")) {
-          const first = self.firstIconPageIndex();
-          if (typeof idx === "number" && typeof first === "number" && idx < first) {
-            orig(first, animated);
-            return;
-          }
-        }
-      } catch (e) {}
-    }
-    orig(idx, animated);
-  });
-
-  // 3. Block ONLY rightward horizontal presentation on SBHomeScreenOverlayController
+  // 2. Block ONLY leading-side Today View presentation progress (never touches Spotlight/keyboard)
   for (const cName of ["SBHomeScreenOverlayController", "SBHRootSidebarController"]) {
-    safeHook(cName, "gestureRecognizerShouldBegin:", (self, orig, gr) => {
-      if (active && !!pref("blockHomeScreen") && isRightwardHorizontalPan(gr, null)) {
-        return false;
-      }
-      return orig(gr);
-    });
     safeHook(cName, "setPresentationProgress:fromLeading:", (self, orig, progress, fromLeading) => {
       if (active && !!pref("blockHomeScreen") && fromLeading && progress > 0) {
         orig(0.0, fromLeading);
@@ -387,7 +318,7 @@ function installHooks() {
     });
   }
 
-  // 4. Home Screen overscroll & Today View flags
+  // 3. Home Screen overscroll & Today View flags
   for (const cName of ["SBRootFolderControllerConfiguration", "SBRootFolderController", "SBRootFolderView"]) {
     safeHook(cName, "ignoresOverscrollOnFirstPageOrientations", (self, orig) => {
       if (active && !!pref("blockHomeScreen")) return 0;
@@ -441,7 +372,7 @@ function installHooks() {
     });
   }
 
-  // 5. System-wide Today View policy gate + Lock Screen hooks
+  // 4. System-wide Today View policy gate + Lock Screen hooks
   safeHook("SBMainDisplayPolicyAggregator", "allowsCapabilityTodayView", (self, orig) => {
     if (active && (!!pref("blockHomeScreen") || !!pref("blockLockScreen"))) return false;
     return orig();
