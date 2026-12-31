@@ -1,10 +1,10 @@
 {
   "id": "com.nightvibes33.graviboard",
   "name": "Graviboard",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "author": "ZYN",
   "section": "Home Screen",
-  "description": "Real-time 120Hz Home Screen icon gravity, collisions, tilt physics, and finger gravity powered by UIKit Dynamics (inspired by Graviboard & Kritanta's Gravitation). Shake or tap the Liquid Glass pill to drop icons; shake again, tap Reset, or swipe pages to spring them cleanly back into place.",
+  "description": "Real-time 120Hz Home Screen icon gravity, collisions, and tilt physics powered by UIKit Dynamics (inspired by Graviboard & Kritanta's Gravitation). Shake or tap the Liquid Glass pill to drop icons; shake again, tap Reset, or swipe pages to spring them cleanly back into place.",
   "prefs": [
     {
       "key": "shake",
@@ -22,12 +22,6 @@
       "key": "tilt",
       "kind": "switch",
       "title": "Tilt Gravity (Accelerometer)",
-      "default": true
-    },
-    {
-      "key": "fingerGravity",
-      "kind": "switch",
-      "title": "Finger Gravity (Touch Pull)",
       "default": true
     },
     {
@@ -54,7 +48,7 @@
     },
     {
       "kind": "note",
-      "title": "Shake your iPhone or tap the top-right Drop pill to let icons fall at 120Hz. Touch and drag to pull icons with Finger Gravity. Tap Reset, shake again, or swipe pages to spring icons back cleanly."
+      "title": "Shake your iPhone or tap the top-right Drop pill to let icons fall at 120Hz. Tilt your phone to slide icons around, tap Pop to bounce them, or tap Reset / shake again / swipe pages to spring icons back cleanly."
     }
   ]
 }

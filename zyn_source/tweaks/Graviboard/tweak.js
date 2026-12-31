@@ -1,4 +1,4 @@
-// Graviboard 1.1.2 — Native 120Hz Home Screen icon gravity & collision physics for iOS 27 (jinsb)
+// Graviboard 1.1.3 — Native 120Hz Home Screen icon gravity & collision physics for iOS 27 (jinsb)
 // Built on UIKit Dynamics (UIDynamicAnimator + UIGravityBehavior + UICollisionBehavior +
 // UIDynamicItemBehavior + UIFieldBehavior), inspired by Kritanta's Gravitation & Conrad Kramer's Graviboard.
 // Never mutates SBIconListModel — saves each icon's exact home center and 120Hz spring-snaps back cleanly.
@@ -344,7 +344,7 @@
     var now = Date.now();
     if (now - lastShakeMs < 1400) return false;
     var mag = Math.sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
-    if (mag > 2.35) {
+    if (mag > 2.25) {
       lastShakeMs = now;
       return true;
     }
@@ -410,9 +410,17 @@
       return;
     }
 
-    var grav = safe(function () { return GravCls.alloc().initWithItems_(iconViews); }, null);
-    var coll = safe(function () { return CollCls.alloc().initWithItems_(iconViews); }, null);
-    var itemB = ItemCls ? safe(function () { return ItemCls.alloc().initWithItems_(iconViews); }, null) : null;
+    var grav = safe(function () { return GravCls.alloc().init(); }, null);
+    var coll = safe(function () { return CollCls.alloc().init(); }, null);
+    var itemB = ItemCls ? safe(function () { return ItemCls.alloc().init(); }, null) : null;
+    if (grav && coll) {
+      for (var j = 0; j < iconViews.length; j++) {
+        var iv0 = iconViews[j];
+        safe(function () { grav.addItem_(iv0); });
+        safe(function () { coll.addItem_(iv0); });
+        if (itemB) safe(function () { itemB.addItem_(iv0); });
+      }
+    }
 
     if (!grav || !coll) {
       log(TAG_LOG + " failed to create gravity/collision behaviors");
@@ -456,10 +464,7 @@
       }
     }
 
-    // If Finger Gravity is enabled, let touches hit SBIconListView directly while active
-    if (getPref("fingerGravity", true)) {
-      safe(function () { activeList.setValue_forKey_(false, "deliversTouchesForGesturesToSuperview"); });
-    }
+
 
     animator = anim;
     gravityBehavior = grav;
@@ -525,9 +530,7 @@
     collisionBehavior = null;
     itemBehavior = null;
 
-    if (activeList) {
-      safe(function () { activeList.setValue_forKey_(true, "deliversTouchesForGesturesToSuperview"); });
-    }
+
 
     var SA = animated ? cls("CASpringAnimation") : null;
     var NSNum = animated ? cls("NSNumber") : null;
@@ -664,101 +667,6 @@
     });
   }
 
-  function ensureMotionHook() {
-    if (motionHooked) return;
-    motionHooked = true;
-    // Hook SBHomeScreenWindow specifically (just like Kritanta's Gravitation) and defer via after()
-    safe(function () {
-      if (!cls("SBHomeScreenWindow")) {
-        log(TAG_LOG + " SBHomeScreenWindow not found (using CoreMotion shake)");
-        return;
-      }
-      hook("SBHomeScreenWindow", "motionEnded:withEvent:", function (self, orig, motion, event) {
-        orig();
-        if (motion === 1 && isEnabled && getPref("shake", true)) {
-          var now = Date.now();
-          if (now - lastShakeMs >= 1400) {
-            lastShakeMs = now;
-            after(0.02, function () {
-              if (isActive) resetGravity(true);
-              else if (isHomeScreenVisible()) startGravity();
-            });
-          }
-        }
-      });
-    });
-  }
-
-  function ensureTouchHooks() {
-    if (touchHooked) return;
-    touchHooked = true;
-    if (!cls("SBIconListView")) return;
-
-    function applyFingerPoint(selfView, event) {
-      if (!isActive || !animator || !activeList || !getPref("fingerGravity", true)) return;
-      var now = Date.now();
-      if (now - lastFingerMs < 40) return;
-      lastFingerMs = now;
-      safe(function () {
-        var touches = event ? event.allTouches() : null;
-        var touch = touches ? touches.anyObject() : null;
-        if (!touch) return;
-        var pt = touch.locationInView_(activeList);
-        if (!pt || pt.length < 2) return;
-        if (!fingerField) {
-          var FieldCls = cls("UIFieldBehavior");
-          if (!FieldCls) return;
-          var fld = FieldCls.radialGravityFieldWithPosition_(pt);
-          if (!fld) return;
-          for (var i = 0; i < savedIcons.length; i++) {
-            fld.addItem_(savedIcons[i].view);
-          }
-          fld.setStrength_(45.0);
-          fld.setMinimumRadius_(80.0);
-          var RegCls = cls("UIRegion");
-          if (RegCls && hasSel(RegCls, "infiniteRegion")) {
-            fld.setRegion_(RegCls.infiniteRegion());
-          }
-          animator.addBehavior_(fld);
-          fingerField = fld;
-        } else {
-          fingerField.setPosition_(pt);
-        }
-      });
-    }
-
-    safe(function () {
-      hook("SBIconListView", "touchesBegan:withEvent:", function (self, orig, touches, event) {
-        if (!isActive || !getPref("fingerGravity", true)) return orig();
-        lastFingerMs = 0;
-        applyFingerPoint(self, event);
-        return orig();
-      });
-    });
-
-    safe(function () {
-      hook("SBIconListView", "touchesMoved:withEvent:", function (self, orig, touches, event) {
-        if (!isActive || !getPref("fingerGravity", true)) return orig();
-        applyFingerPoint(self, event);
-        return orig();
-      });
-    });
-
-    safe(function () {
-      hook("SBIconListView", "touchesEnded:withEvent:", function (self, orig, touches, event) {
-        if (fingerField) removeFingerField();
-        return orig();
-      });
-    });
-
-    safe(function () {
-      hook("SBIconListView", "touchesCancelled:withEvent:", function (self, orig, touches, event) {
-        if (fingerField) removeFingerField();
-        return orig();
-      });
-    });
-  }
-
   // ---- Floating Liquid Glass Pill (AppData-proven UIWindowScene setup) ----
   function makePillButton(frame, title, iconName, tag) {
     var btn = cls("UIButton").buttonWithType_(0);
@@ -876,7 +784,7 @@
   function startWatcher() {
     if (watcherStop) return;
     var tickCount = 0;
-    watcherStop = every(0.20, function () {
+    watcherStop = every(0.10, function () {
       if (!isEnabled) return;
       tickCount++;
       if (!isActive) {
@@ -887,7 +795,7 @@
             return;
           }
         }
-        if (tickCount % 3 === 0) {
+        if (tickCount % 6 === 0) {
           updatePillUI();
         }
       }
@@ -902,9 +810,7 @@
   }
 
   // ---- Lifecycle ----
-  ensureMotionHook();
   ensureButtonHook();
-  ensureTouchHooks();
   initMotion();
   startWatcher();
   after(0.7, function () { updatePillUI(); });
@@ -917,7 +823,7 @@
     if (isActive && gravityBehavior && !getPref("tilt", true)) {
       safe(function () { gravityBehavior.setGravityDirection_([0, getGravityMag()]); });
     }
-    log(TAG_LOG + " prefs updated (shake=" + getPref("shake", true) + ", pill=" + getPref("showPill", true) + ", tilt=" + getPref("tilt", true) + ", finger=" + getPref("fingerGravity", true) + ")");
+    log(TAG_LOG + " prefs updated (shake=" + getPref("shake", true) + ", pill=" + getPref("showPill", true) + ", tilt=" + getPref("tilt", true) + ")");
   });
 
   onSwitch(function (on) {
@@ -941,5 +847,5 @@
     }
   });
 
-  log(TAG_LOG + " loaded v1.1.2 (UIKit Dynamics 120Hz)");
+  log(TAG_LOG + " loaded v1.1.3 (UIKit Dynamics 120Hz)");
 })();
