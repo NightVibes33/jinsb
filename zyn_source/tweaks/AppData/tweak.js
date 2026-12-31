@@ -4,7 +4,7 @@
 // MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.3";
+  var VER = "1.0.4";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -1020,23 +1020,15 @@
     var adItem = makeShortcutItem(bid);
     if (!adItem) return res;
     try {
-      if (!res) {
-        return cls("NSArray").arrayWithObject_(adItem);
-      }
+      var out = [];
       var count = arrLen(res);
       for (var i = 0; i < count; i++) {
-        if (isAppDataItem(arrAt(res, i))) return res;
+        var el = arrAt(res, i);
+        if (isAppDataItem(el)) return res;
+        if (el) out.push(el);
       }
-      if (!Array.isArray(res) && hasSel(res, "arrayByAddingObject:")) {
-        return res.arrayByAddingObject_(adItem);
-      }
-      var ma = cls("NSMutableArray").array();
-      for (var j = 0; j < count; j++) {
-        var el = arrAt(res, j);
-        if (el) ma.addObject_(el);
-      }
-      ma.addObject_(adItem);
-      return ma;
+      out.push(adItem);
+      return out;
     } catch (e) {
       log("[AppData] append error: " + String(e));
       return res;
