@@ -1,10 +1,10 @@
 {
   "id": "com.nightvibes33.notodayview",
   "name": "NoTodayView 📅",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "ZYN",
   "section": "Home Screen",
-  "description": "Completely disables swiping past Page 1 into Today View (no left overscroll or Liquid Glass lag) on Home Screen and Lock Screen.",
+  "description": "Hard-stops swiping past Page 1 into Today View (zero left overscroll or Liquid Glass) on Home Screen and Lock Screen.",
   "prefs": [
     {
       "key": "blockHomeScreen",

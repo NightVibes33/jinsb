@@ -1,12 +1,22 @@
-// NoTodayView 1.0.1 - Hard-stops swiping past Page 1 into Today View
-// (eliminates empty left overscroll & Liquid Glass lag) on iOS 27.0.1 (jinsb).
+// NoTodayView 1.0.2 - Hard-stops swiping past Page 1 into Today View
+// Fixes JS proxy identity comparison (uses Obj-C isEqual:) so Page 1 left pan is blocked at touch-down.
 
 let active = true;
 let loggedOnce = false;
+let loggedBlockOnce = false;
 const hookedList = [];
 const savedOverscroll = new Map();
 let cachedRootFolderView = null;
 let cachedRootScrollView = null;
+
+function objEqual(a, b) {
+  if (!a || !b) return false;
+  try {
+    return !!a.isEqual_(b);
+  } catch (e) {
+    return false;
+  }
+}
 
 function safeHook(className, selector, handler) {
   const c = cls(className);
@@ -81,6 +91,24 @@ function refreshCachedRoot() {
   }
 }
 
+function isRootScrollView(sv) {
+  if (!sv) return false;
+  if (cachedRootScrollView && objEqual(sv, cachedRootScrollView)) return true;
+  try {
+    const rfvCls = cls("SBRootFolderView");
+    let p = sv.superview();
+    for (let i = 0; i < 4 && p; i++) {
+      if (rfvCls && p.isKindOfClass_(rfvCls)) {
+        cachedRootFolderView = p;
+        cachedRootScrollView = sv;
+        return true;
+      }
+      p = p.superview();
+    }
+  } catch (e) {}
+  return false;
+}
+
 function isOnFirstHomePage(scrollView) {
   const rfv = cachedRootFolderView || getRootFolderView();
   if (rfv) {
@@ -94,29 +122,10 @@ function isOnFirstHomePage(scrollView) {
       }
     } catch (e) {}
   }
-  // Fallback: check contentOffset.x <= 4
   try {
     const off = scrollView.contentOffset();
     if (off && typeof off[0] === "number") {
       return off[0] <= 4;
-    }
-  } catch (e) {}
-  return false;
-}
-
-function isRootScrollView(sv) {
-  if (!sv) return false;
-  if (cachedRootScrollView && sv === cachedRootScrollView) return true;
-  try {
-    const rfvCls = cls("SBRootFolderView");
-    let p = sv.superview();
-    for (let i = 0; i < 4 && p; i++) {
-      if (rfvCls && p.isKindOfClass_(rfvCls)) {
-        cachedRootFolderView = p;
-        cachedRootScrollView = sv;
-        return true;
-      }
-      p = p.superview();
     }
   } catch (e) {}
   return false;
@@ -210,7 +219,6 @@ function apply(on) {
   const rfc = getRootFolderController();
   const rfv = cachedRootFolderView;
 
-  // Disable overlay controllers on IconController, IconManager, and RootFolderController
   const owners = [ic, rfc];
   try {
     if (ic && ic.respondsToSelector_("iconManager")) owners.push(ic.iconManager());
@@ -257,7 +265,6 @@ function apply(on) {
         if (lcv && hideViewSafe(lcv, blockHome && hideContainer)) hiddenViews++;
       }
     } catch (e) {}
-    // If somehow currently sitting on page < firstIconPageIndex, snap back to firstIconPageIndex
     if (blockHome) {
       try {
         if (rfv.respondsToSelector_("currentPageIndex") && rfv.respondsToSelector_("firstIconPageIndex")) {
@@ -294,7 +301,7 @@ function apply(on) {
       } catch (e) {}
     }
     log(
-      "[NoTodayView] 1.0.1",
+      "[NoTodayView] 1.0.2",
       device.model,
       "iOS",
       device.system,
@@ -311,22 +318,27 @@ function apply(on) {
 }
 
 function installHooks() {
-  // 1. HARD STOP on Page 1 horizontal pan toward Today View (fires once per swipe, zero lag)
+  // 1. HARD STOP on Page 1 left-to-right pan (uses objEqual / UIPanGestureRecognizer check!)
   safeHook("SBIconScrollView", "gestureRecognizerShouldBegin:", (self, orig, gr) => {
     if (active && !!pref("blockHomeScreen") && isRootScrollView(self)) {
       try {
         const pan = self.panGestureRecognizer();
-        if (gr === pan && isOnFirstHomePage(self)) {
+        const panCls = cls("UIPanGestureRecognizer");
+        const isPan = (pan && objEqual(gr, pan)) || (panCls && gr && gr.isKindOfClass_(panCls));
+        if (isPan && isOnFirstHomePage(self)) {
           const vel = gr.velocityInView_(self);
           const trans = gr.translationInView_(self);
           const vx = vel ? vel[0] : 0;
           const vy = vel ? vel[1] : 0;
           const tx = trans ? trans[0] : 0;
           const ty = trans ? trans[1] : 0;
-          // User swiping left-to-right (trying to open Today View on the far left)
-          const movingRight = (vx > 0 || tx > 0);
-          const isHorizontal = (Math.abs(vx) >= Math.abs(vy)) || (Math.abs(tx) >= Math.abs(ty));
+          const movingRight = (vx > 1) || (tx > 0.5);
+          const isHorizontal = (Math.abs(vx) >= Math.abs(vy) * 0.75) || (Math.abs(tx) >= Math.abs(ty) * 0.75);
           if (movingRight && isHorizontal) {
+            if (!loggedBlockOnce) {
+              loggedBlockOnce = true;
+              log("[NoTodayView] hard-stopped Page 1 left swipe! vx:", Math.round(vx), "tx:", Math.round(tx));
+            }
             return false;
           }
         }
