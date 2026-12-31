@@ -1,0 +1,28 @@
+{
+  "id": "com.nightvibes33.appdata",
+  "name": "AppData",
+  "version": "1.0.0",
+  "author": "ZYN",
+  "description": "View & manage app data right from the Home Screen Haptic Touch menu — version, size, bundle ID, clear badges, clear caches, App Store link, and containers.",
+  "section": "Utilities",
+  "prefs": [
+    {
+      "key": "theme",
+      "title": "Sheet Appearance",
+      "kind": "choice",
+      "options": ["Dark", "Light"],
+      "default": "Dark"
+    },
+    {
+      "key": "filza",
+      "title": "Open Containers in Filza",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "note",
+      "title": "Long-press any app icon and tap AppData.",
+      "kind": "note"
+    }
+  ]
+}
