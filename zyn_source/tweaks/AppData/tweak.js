@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.2.6";
+  var VER = "1.2.7";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -17,6 +17,9 @@
   var nextTag = TAG_BASE;
   var lastTapMs = 0;
   var uiControlHooked = false;
+  var scrollEndHooked = false;
+  var DISMISS_SCROLL_TAG = 773998;
+  var activeScrollEndFn = null;
   var stopDismissPoll = null;
   var sheetGen = 0;
 
@@ -991,6 +994,7 @@
   function dismissSheet() {
     sheetGen++;
     activeHandlers = {};
+    activeScrollEndFn = null;
     if (stopDismissPoll) {
       safe(function () { stopDismissPoll(); });
       stopDismissPoll = null;
@@ -1107,9 +1111,39 @@
     }
   }
 
+  function ensureScrollEndHook() {
+    if (scrollEndHooked) return;
+    scrollEndHooked = true;
+    var USV = cls("UIScrollView");
+    if (!USV) return;
+    var probe = safe(function () { return USV.alloc().init(); }, null);
+    if (!probe) return;
+    var endSels = [
+      "_scrollViewDidEndDeceleratingForDelegate",
+      "_scrollViewDidEndDraggingForDelegateWithDeceleration:"
+    ];
+    for (var i = 0; i < endSels.length; i++) {
+      var sel = endSels[i];
+      if (hasSel(probe, sel)) {
+        (function (s) {
+          hook("UIScrollView", s, function (self, orig) {
+            orig();
+            if (activeOverlay && activeScrollEndFn) {
+              var t = safe(function () { return self.tag(); }, 0);
+              if (t === DISMISS_SCROLL_TAG) {
+                activeScrollEndFn();
+              }
+            }
+          });
+        })(sel);
+      }
+    }
+  }
+
   function presentAppDataSheet(iconView, bid, preIconImg) {
     try {
       ensureUIControlHook();
+      ensureScrollEndHook();
       presentAppDataSheetImpl(iconView, bid, preIconImg);
     } catch (e) {
       log("[AppData] sheet error: " + String(e));
@@ -1147,51 +1181,51 @@
     var sheetH = Math.min(Math.round(sh * 0.72), 620);
     var sheetY = sh - sheetH - bottomGap;
 
-    // Native 120Hz UIScrollView for true 1:1 finger-tracking swipe-to-dismiss
-    // contentOffset.y = openOffset (sheet visible at sheetY) -> 0 (sheet top at sh, 100% off-screen)
+    // Full-screen backdrop tap button BEHIND dismissScroll (tapping above sheet dismisses)
+    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh]);
+    bgBtn.setBackgroundColor_(rgba(0, 0, 0, 0));
+    overlay.addSubview_(bgBtn);
+
+    // Native 120Hz 2-page UIScrollView sized to EXACT sheet travel height (H = sheetH + bottomGap)
+    // pagingEnabled=true gives 100% native Apple springy snap-back (never stops halfway!) and zero dead space at bottom
     var openOffset = sheetH + bottomGap;
-    var dismissScroll = cls("UIScrollView").alloc().initWithFrame_([0, 0, sw, sh]);
+    var dismissScroll = cls("UIScrollView").alloc().initWithFrame_([0, sheetY, sw, openOffset]);
+    dismissScroll.setTag_(DISMISS_SCROLL_TAG);
     dismissScroll.setBackgroundColor_(rgba(0, 0, 0, 0));
-    dismissScroll.setPagingEnabled_(false);
+    dismissScroll.setClipsToBounds_(false);
+    dismissScroll.setPagingEnabled_(true);
     dismissScroll.setBounces_(true);
     dismissScroll.setAlwaysBounceVertical_(true);
     dismissScroll.setShowsVerticalScrollIndicator_(false);
     dismissScroll.setShowsHorizontalScrollIndicator_(false);
-    safe(function () { dismissScroll.setDecelerationRate_(0.992); });
     safe(function () { dismissScroll.setDelaysContentTouches_(false); });
     safe(function () { dismissScroll.setCanCancelContentTouches_(true); });
     safe(function () { dismissScroll.setContentInsetAdjustmentBehavior_(2); });
-    dismissScroll.setContentSize_([sw, sh + openOffset]);
+    dismissScroll.setContentSize_([sw, openOffset * 2]);
     dismissScroll.setContentOffset_animated_([0, openOffset], false);
     overlay.addSubview_(dismissScroll);
 
     var isDismissing = false;
-    var snappingBack = false;
     function smoothDismiss() {
       if (isDismissing) return;
       isDismissing = true;
       var closingGen = myGen;
-      // Release touches to SpringBoard IMMEDIATELY so the screen is never blocked
       safe(function () { if (sheetWindow) sheetWindow.setUserInteractionEnabled_(false); });
       safe(function () { dismissScroll.setUserInteractionEnabled_(false); });
       safe(function () { dismissScroll.setContentOffset_animated_([0, 0], true); });
       safe(function () { scrimView.setAlpha_(0.0); });
-      after(0.24, function () {
+      after(0.26, function () {
         if (sheetGen === closingGen) dismissSheet();
       });
     }
 
-    // Backdrop tap-to-dismiss area above the sheet
-    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh + openOffset]);
-    bgBtn.setBackgroundColor_(rgba(0, 0, 0, 0));
     regTap(bgBtn, function () {
       fireHaptic(0);
       smoothDismiss();
     });
-    dismissScroll.addSubview_(bgBtn);
 
-    // Shadow wrapper placed at y = sh so openOffset -> sheetY and 0 -> off-screen bottom
-    var shadowWrap = cls("UIView").alloc().initWithFrame_([marginX, sh, sheetW, sheetH]);
+    // Shadow wrapper on Page 1 (y = openOffset -> screen y = sheetY; Page 0 -> screen y = sh, completely off-screen)
+    var shadowWrap = cls("UIView").alloc().initWithFrame_([marginX, openOffset, sheetW, sheetH]);
     shadowWrap.setBackgroundColor_(rgba(0, 0, 0, 0));
     safe(function () {
       var sl = shadowWrap.layer();
@@ -1768,84 +1802,36 @@
       return null;
     }
 
-    function springSnapBack(fromPull, fromAlpha) {
-      safe(function () {
-        dismissScroll.setContentOffset_animated_([0, openOffset], false);
-        scrimView.setAlpha_(1.0);
-        var NSNum = cls("NSNumber");
-        var SA = cls("CASpringAnimation");
-        if (SA && NSNum && fromPull > 1) {
-          var snap = SA.animationWithKeyPath_("transform.translation.y");
-          snap.setFromValue_(NSNum.numberWithDouble_(fromPull));
-          snap.setToValue_(NSNum.numberWithDouble_(0.0));
-          if (hasSel(snap, "setDamping:")) snap.setDamping_(21.0);
-          if (hasSel(snap, "setStiffness:")) snap.setStiffness_(340.0);
-          if (hasSel(snap, "setMass:")) snap.setMass_(1.0);
-          snap.setDuration_(0.42);
-          shadowWrap.layer().addAnimation_forKey_(snap, "adSnapBack");
-        }
-        var BA = cls("CABasicAnimation");
-        if (BA && NSNum && fromAlpha < 0.99) {
-          var f = BA.animationWithKeyPath_("opacity");
-          f.setFromValue_(NSNum.numberWithDouble_(fromAlpha));
-          f.setToValue_(NSNum.numberWithDouble_(1.0));
-          f.setDuration_(0.22);
-          scrimView.layer().addAnimation_forKey_(f, "adScrimBack");
-        }
-      });
+    function checkDismissState() {
+      if (sheetGen !== myGen || !activeOverlay) return true;
+      var oy = readScrollY();
+      if (oy === null) return false;
+      var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
+      safe(function () { scrimView.setAlpha_(a); });
+      if (oy <= 36) {
+        fireHaptic(0);
+        dismissSheet();
+        return true;
+      }
+      return false;
     }
 
-    // Proven recursive after(0.05) loop: 120Hz spring snap-back + instant bottom close
-    var lastAlpha = 1.0;
-    var prevOy = openOffset;
-    var stillTicks = 0;
+    // Native SpringBoard scroll-end callback (wakes jinsb immediately when paging settles on Page 0)
+    activeScrollEndFn = function () {
+      if (!checkDismissState()) {
+        after(0.18, function () { checkDismissState(); });
+      }
+    };
+
+    // Backup recursive after(0.06) poller for live scrim fade & instant bottom close
     var pollAlive = true;
     stopDismissPoll = function () { pollAlive = false; };
-
     function pollTick() {
       if (!pollAlive || sheetGen !== myGen || !activeOverlay) return;
-      var oy = readScrollY();
-      if (oy !== null) {
-        var velDown = prevOy - oy;
-        if (Math.abs(oy - prevOy) < 1.5) stillTicks++;
-        else stillTicks = 0;
-        prevOy = oy;
-
-        var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
-        if (Math.abs(a - lastAlpha) > 0.015) {
-          lastAlpha = a;
-          safe(function () { scrimView.setAlpha_(a); });
-        }
-
-        // Instant close as soon as swiped past ~55% down (no waiting for finger lift or animation)
-        if (oy <= openOffset * 0.45) {
-          fireHaptic(0);
-          dismissSheet();
-          return;
-        }
-
-        if (!isDismissing) {
-          var dragging = safe(function () { return !!dismissScroll.isDragging(); }, false);
-          var pulledDown = openOffset - oy;
-          if (!dragging) {
-            if (pulledDown > 110 || (pulledDown > 22 && velDown > 10)) {
-              fireHaptic(0);
-              smoothDismiss();
-              return;
-            } else if (pulledDown > 2 && !snappingBack && stillTicks >= 1) {
-              snappingBack = true;
-              lastAlpha = 1.0;
-              prevOy = openOffset;
-              springSnapBack(pulledDown, a);
-            }
-          } else {
-            snappingBack = false;
-          }
-        }
-      }
-      after(0.05, pollTick);
+      if (checkDismissState()) return;
+      after(0.06, pollTick);
     }
-    after(0.05, pollTick);
+    after(0.06, pollTick);
     log("[AppData] presented Liquid Glass sheet for " + bid + " (" + sheetW + "x" + sheetH + ", mode=" + pal.mode + ")");
   }
 
