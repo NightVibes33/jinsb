@@ -1,66 +1,38 @@
-// NoTodayView 1.0.5 - Native UIScrollView left contentInset + bounces=false lock
-// Keeps 1.0.4's keyboard/swipe-home safety (zero setBounces:/setCurrentPageIndex:/overlay gesture hooks)
-// while adding ONLY the one-time negative left contentInset clamp so rapid right->left->left stops at Page 1.
+// NoTodayView 1.0.6 - 100% HOOK-FREE native UIScrollView boundary lock
+// Eliminates all SpringBoard hooks (zero keyboard drops, zero app crashes, zero main-thread stalls)
+// while hard-stopping Today View on both Home Screen and Lock Screen.
 
 let active = true;
 let loggedOnce = false;
-const hookedList = [];
-const savedOverscroll = new Map();
-let savedBounces = null;
-let savedAlwaysBounceH = null;
-let savedInset = null;
-let cachedRootFolderView = null;
-let cachedRootScrollView = null;
 
-function objEqual(a, b) {
-  if (!a || !b) return false;
-  try {
-    return !!a.isEqual_(b);
-  } catch (e) {
-    return false;
-  }
-}
+// Home Screen saved state
+let savedHomeBounces = null;
+let savedHomeAlwaysBounceH = null;
+let savedHomeInset = null;
 
-function safeHook(className, selector, handler) {
-  const c = cls(className);
-  if (!c) return false;
-  try {
-    if (!c.instancesRespondToSelector_(selector)) return false;
-  } catch (e) {
-    return false;
-  }
-  try {
-    hook(className, selector, handler);
-    hookedList.push(className + "." + selector);
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
-function getIconController() {
-  try {
-    const ic = cls("SBIconController");
-    return ic ? ic.sharedInstance() : null;
-  } catch (e) {
-    return null;
-  }
-}
+// Lock Screen (CoverSheet) saved state
+let savedLsBounces = null;
+let savedLsAlwaysBounceH = null;
+let savedLsInset = null;
 
 function getRootFolderController() {
-  const shared = getIconController();
-  if (!shared) return null;
   try {
-    const mgr = shared.iconManager();
-    if (mgr && mgr.respondsToSelector_("rootFolderController")) {
-      const rfc = mgr.rootFolderController();
-      if (rfc) return rfc;
-    }
-  } catch (e) {}
-  try {
-    if (shared.respondsToSelector_("_rootFolderController")) {
-      return shared._rootFolderController();
-    }
+    const ic = cls("SBIconController");
+    if (!ic) return null;
+    const shared = ic.sharedInstance();
+    if (!shared) return null;
+    try {
+      const mgr = shared.iconManager();
+      if (mgr && mgr.respondsToSelector_("rootFolderController")) {
+        const rfc = mgr.rootFolderController();
+        if (rfc) return rfc;
+      }
+    } catch (e) {}
+    try {
+      if (shared.respondsToSelector_("_rootFolderController")) {
+        return shared._rootFolderController();
+      }
+    } catch (e) {}
   } catch (e) {}
   return null;
 }
@@ -82,37 +54,28 @@ function getRootFolderView() {
   return null;
 }
 
-function refreshCachedRoot() {
-  const rfv = getRootFolderView();
-  if (rfv) {
-    cachedRootFolderView = rfv;
-    try {
-      if (rfv.respondsToSelector_("scrollView")) {
-        cachedRootScrollView = rfv.scrollView();
-      }
-    } catch (e) {}
-  }
-}
-
-function isRootScrollView(sv) {
-  if (!sv) return false;
-  if (cachedRootScrollView && objEqual(sv, cachedRootScrollView)) return true;
+function getCoverSheetView() {
   try {
-    const rfvCls = cls("SBRootFolderView");
-    let p = sv.superview();
-    for (let i = 0; i < 4 && p; i++) {
-      if (rfvCls && p.isKindOfClass_(rfvCls)) {
-        cachedRootFolderView = p;
-        cachedRootScrollView = sv;
-        return true;
+    const lsm = cls("SBLockScreenManager");
+    if (lsm) {
+      const shared = lsm.sharedInstance();
+      if (shared && shared.respondsToSelector_("coverSheetViewController")) {
+        const csvc = shared.coverSheetViewController();
+        if (csvc && csvc.respondsToSelector_("coverSheetView")) {
+          const csv = csvc.coverSheetView();
+          if (csv) return csv;
+        }
       }
-      p = p.superview();
     }
   } catch (e) {}
-  return false;
+  try {
+    const list = views("CSCoverSheetView");
+    if (list && list.length > 0) return list[0];
+  } catch (e) {}
+  return null;
 }
 
-function getFirstPageOffsetX(rfv, sv) {
+function getFirstHomeOffsetX(rfv, sv) {
   try {
     if (rfv && sv && rfv.respondsToSelector_("firstIconPageIndex") && rfv.respondsToSelector_("minimumPageIndex")) {
       const first = rfv.firstIconPageIndex();
@@ -125,75 +88,6 @@ function getFirstPageOffsetX(rfv, sv) {
     }
   } catch (e) {}
   return 0;
-}
-
-function isOnFirstHomePage(scrollView) {
-  const rfv = cachedRootFolderView || getRootFolderView();
-  if (rfv) {
-    try {
-      if (rfv.respondsToSelector_("currentPageIndex") && rfv.respondsToSelector_("firstIconPageIndex")) {
-        const cur = rfv.currentPageIndex();
-        const first = rfv.firstIconPageIndex();
-        if (typeof cur === "number" && typeof first === "number") {
-          return cur <= first;
-        }
-      }
-    } catch (e) {}
-  }
-  try {
-    const off = scrollView.contentOffset();
-    const minX = getFirstPageOffsetX(rfv, scrollView);
-    if (off && typeof off[0] === "number") {
-      return off[0] <= minX + 4;
-    }
-  } catch (e) {}
-  return false;
-}
-
-function isRightwardHorizontalPan(gr, refView) {
-  if (!gr) return false;
-  try {
-    const panCls = cls("UIPanGestureRecognizer");
-    if (!panCls || !gr.isKindOfClass_(panCls)) return false;
-    const v = refView || gr.view();
-    if (!v) return false;
-    const vel = gr.velocityInView_(v);
-    const trans = gr.translationInView_(v);
-    const vx = vel ? vel[0] : 0;
-    const vy = vel ? vel[1] : 0;
-    const tx = trans ? trans[0] : 0;
-    const ty = trans ? trans[1] : 0;
-
-    if (vx < 0 || tx < 0) return false;
-    const strongRight = (tx > 5) || (vx > 35);
-    const clearlyHorizontal = (Math.abs(vx) > Math.abs(vy) * 1.15) || (Math.abs(tx) > Math.abs(ty) * 1.15);
-    return strongRight && clearlyHorizontal;
-  } catch (e) {
-    return false;
-  }
-}
-
-function setOverscrollMask(obj, key, block) {
-  if (!obj) return false;
-  try {
-    if (!obj.respondsToSelector_("setIgnoresOverscrollOnFirstPageOrientations:")) return false;
-    if (!savedOverscroll.has(key)) {
-      let cur = 30;
-      try {
-        if (obj.respondsToSelector_("ignoresOverscrollOnFirstPageOrientations")) {
-          const val = obj.ignoresOverscrollOnFirstPageOrientations();
-          if (typeof val === "number") cur = val;
-        }
-      } catch (e) {}
-      savedOverscroll.set(key, cur);
-      try { whenGone(obj, "setIgnoresOverscrollOnFirstPageOrientations:", cur); } catch (e) {}
-    }
-    const target = block ? 0 : savedOverscroll.get(key);
-    obj.setIgnoresOverscrollOnFirstPageOrientations_(target);
-    return true;
-  } catch (e) {
-    return false;
-  }
 }
 
 function hideViewSafe(v, hide) {
@@ -209,247 +103,159 @@ function hideViewSafe(v, hide) {
   }
 }
 
-function applyScrollBoundary(rfv, sv, block) {
-  if (!sv) return "no-sv";
+function applyHomeScreen(blockHome, hideContainer) {
+  const rfv = getRootFolderView();
+  if (!rfv) return "no-rfv";
+
+  let sv = null;
+  try {
+    if (rfv.respondsToSelector_("scrollView")) sv = rfv.scrollView();
+  } catch (e) {}
+
   let info = "";
+  if (sv) {
+    try {
+      if (savedHomeBounces === null) {
+        savedHomeBounces = !!sv.bounces();
+        try { whenGone(sv, "setBounces:", savedHomeBounces ? 1 : 0); } catch (e) {}
+      }
+      sv.setBounces_(blockHome ? false : savedHomeBounces);
+      info += "b=" + (blockHome ? "0" : "1");
+    } catch (e) {}
+
+    try {
+      if (sv.respondsToSelector_("setAlwaysBounceHorizontal:")) {
+        if (savedHomeAlwaysBounceH === null) {
+          savedHomeAlwaysBounceH = !!sv.alwaysBounceHorizontal();
+          try { whenGone(sv, "setAlwaysBounceHorizontal:", savedHomeAlwaysBounceH ? 1 : 0); } catch (e) {}
+        }
+        sv.setAlwaysBounceHorizontal_(blockHome ? false : savedHomeAlwaysBounceH);
+      }
+    } catch (e) {}
+
+    try {
+      const firstX = getFirstHomeOffsetX(rfv, sv);
+      if (firstX > 0) {
+        if (savedHomeInset === null) {
+          savedHomeInset = sv.contentInset() || [0, 0, 0, 0];
+        }
+        if (blockHome) {
+          sv.setContentInset_([savedHomeInset[0], -firstX, savedHomeInset[2], savedHomeInset[3]]);
+        } else {
+          sv.setContentInset_(savedHomeInset);
+        }
+        info += ",insetL=" + Math.round(blockHome ? -firstX : savedHomeInset[1]);
+      }
+    } catch (e) {}
+  }
+
   try {
-    if (savedBounces === null) {
-      savedBounces = !!sv.bounces();
-      try { whenGone(sv, "setBounces:", savedBounces ? 1 : 0); } catch (e) {}
+    if (rfv.respondsToSelector_("setTodayViewPageHidden:")) {
+      rfv.setTodayViewPageHidden_(blockHome);
+      try { whenGone(rfv, "setTodayViewPageHidden:", 0); } catch (e) {}
     }
-    sv.setBounces_(block ? false : savedBounces);
-    info += "bounces=" + (block ? "0" : "1");
   } catch (e) {}
 
   try {
-    if (sv.respondsToSelector_("setAlwaysBounceHorizontal:")) {
-      if (savedAlwaysBounceH === null) {
-        savedAlwaysBounceH = !!sv.alwaysBounceHorizontal();
-        try { whenGone(sv, "setAlwaysBounceHorizontal:", savedAlwaysBounceH ? 1 : 0); } catch (e) {}
-      }
-      sv.setAlwaysBounceHorizontal_(block ? false : savedAlwaysBounceH);
+    if (rfv.respondsToSelector_("leadingCustomView")) {
+      const lcv = rfv.leadingCustomView();
+      if (lcv) hideViewSafe(lcv, blockHome && hideContainer);
     }
   } catch (e) {}
 
+  return info || "ok";
+}
+
+function applyLockScreen(blockLock, hideContainer) {
+  const csv = getCoverSheetView();
+  if (!csv) return "no-csv";
+
+  let sv = null;
   try {
-    const firstX = getFirstPageOffsetX(rfv, sv);
-    if (firstX > 0) {
-      if (savedInset === null) {
-        savedInset = sv.contentInset() || [0, 0, 0, 0];
+    if (csv.respondsToSelector_("scrollView")) sv = csv.scrollView();
+  } catch (e) {}
+
+  let mainX = 0;
+  try {
+    if (csv.respondsToSelector_("mainPageView")) {
+      const mpv = csv.mainPageView();
+      if (mpv) {
+        const f = mpv.frame();
+        if (f && typeof f[0] === "number" && f[0] > 0) mainX = f[0];
       }
-      if (block) {
-        sv.setContentInset_([savedInset[0], -firstX, savedInset[2], savedInset[3]]);
-      } else {
-        sv.setContentInset_(savedInset);
-      }
-      info += ",insetL=" + (block ? -firstX : savedInset[1]);
     }
   } catch (e) {}
+
+  let info = "mainX=" + Math.round(mainX);
+  if (sv) {
+    try {
+      if (savedLsBounces === null) {
+        savedLsBounces = !!sv.bounces();
+        try { whenGone(sv, "setBounces:", savedLsBounces ? 1 : 0); } catch (e) {}
+      }
+      sv.setBounces_(blockLock ? false : savedLsBounces);
+    } catch (e) {}
+
+    try {
+      if (sv.respondsToSelector_("setAlwaysBounceHorizontal:")) {
+        if (savedLsAlwaysBounceH === null) {
+          savedLsAlwaysBounceH = !!sv.alwaysBounceHorizontal();
+          try { whenGone(sv, "setAlwaysBounceHorizontal:", savedLsAlwaysBounceH ? 1 : 0); } catch (e) {}
+        }
+        sv.setAlwaysBounceHorizontal_(blockLock ? false : savedLsAlwaysBounceH);
+      }
+    } catch (e) {}
+
+    try {
+      if (mainX > 0) {
+        if (savedLsInset === null) {
+          savedLsInset = sv.contentInset() || [0, 0, 0, 0];
+        }
+        if (blockLock) {
+          sv.setContentInset_([savedLsInset[0], -mainX, savedLsInset[2], savedLsInset[3]]);
+        } else {
+          sv.setContentInset_(savedLsInset);
+        }
+        info += ",insetL=" + Math.round(blockLock ? -mainX : savedLsInset[1]);
+      }
+    } catch (e) {}
+  }
+
+  if (hideContainer) {
+    try {
+      if (csv.respondsToSelector_("todayView")) {
+        const tv = csv.todayView();
+        if (tv) hideViewSafe(tv, blockLock);
+      }
+    } catch (e) {}
+  }
 
   return info;
 }
 
 function apply(on) {
   const blockHome = on && !!pref("blockHomeScreen");
+  const blockLock = on && !!pref("blockLockScreen");
   const hideContainer = on && !!pref("hideTodayView");
 
-  refreshCachedRoot();
-
-  let hiddenViews = 0;
-  let scrollInfo = "n/a";
-  const rfc = getRootFolderController();
-  const rfv = cachedRootFolderView;
-  const sv = cachedRootScrollView;
-
-  if (sv) {
-    scrollInfo = applyScrollBoundary(rfv, sv, blockHome);
-  }
-
-  if (rfc) {
-    setOverscrollMask(rfc, "rfc", blockHome);
-    try {
-      if (rfc.respondsToSelector_("setTodayViewPageHidden:")) {
-        rfc.setTodayViewPageHidden_(blockHome);
-        try { whenGone(rfc, "setTodayViewPageHidden:", 0); } catch (e) {}
-      }
-    } catch (e) {}
-  }
-
-  if (rfv) {
-    setOverscrollMask(rfv, "rfv", blockHome);
-    try {
-      if (rfv.respondsToSelector_("setTodayViewPageHidden:")) {
-        rfv.setTodayViewPageHidden_(blockHome);
-        try { whenGone(rfv, "setTodayViewPageHidden:", 0); } catch (e) {}
-      }
-    } catch (e) {}
-    try {
-      if (rfv.respondsToSelector_("leadingCustomView")) {
-        const lcv = rfv.leadingCustomView();
-        if (lcv && hideViewSafe(lcv, blockHome && hideContainer)) hiddenViews++;
-      }
-    } catch (e) {}
-  }
+  const homeInfo = applyHomeScreen(blockHome, hideContainer);
+  const lsInfo = applyLockScreen(blockLock, hideContainer);
 
   if (hideContainer) {
     for (const vName of ["SBTodayView", "SBHomeScreenTodayView"]) {
       if (!cls(vName)) continue;
       for (const v of views(vName)) {
-        if (hideViewSafe(v, blockHome)) hiddenViews++;
+        hideViewSafe(v, blockHome || blockLock);
       }
     }
   }
 
   if (!loggedOnce) {
     loggedOnce = true;
-    let pageInfo = "n/a";
-    if (rfv) {
-      try {
-        const cur = rfv.respondsToSelector_("currentPageIndex") ? rfv.currentPageIndex() : "?";
-        const first = rfv.respondsToSelector_("firstIconPageIndex") ? rfv.firstIconPageIndex() : "?";
-        const min = rfv.respondsToSelector_("minimumPageIndex") ? rfv.minimumPageIndex() : "?";
-        pageInfo = "cur=" + cur + ",first=" + first + ",min=" + min;
-      } catch (e) {}
-    }
-    log(
-      "[NoTodayView] 1.0.5",
-      device.model,
-      "iOS",
-      device.system,
-      "hooks:",
-      hookedList.length,
-      "pages:",
-      pageInfo,
-      "scroll:",
-      scrollInfo,
-      "hidden:",
-      hiddenViews
-    );
+    log("[NoTodayView] 1.0.6 (zero-hook)", device.model, "iOS", device.system, "home:", homeInfo, "ls:", lsInfo);
   }
 }
 
-function installHooks() {
-  // 1. Clean hard-stop ONLY on intentional rightward horizontal pan from Page 1
-  safeHook("SBIconScrollView", "gestureRecognizerShouldBegin:", (self, orig, gr) => {
-    if (active && !!pref("blockHomeScreen") && isRootScrollView(self)) {
-      try {
-        const pan = self.panGestureRecognizer();
-        if (pan && objEqual(gr, pan) && isOnFirstHomePage(self) && isRightwardHorizontalPan(gr, self)) {
-          return false;
-        }
-      } catch (e) {}
-    }
-    return orig(gr);
-  });
-
-  // 2. Block ONLY leading-side Today View presentation progress (never touches Spotlight/keyboard)
-  for (const cName of ["SBHomeScreenOverlayController", "SBHRootSidebarController"]) {
-    safeHook(cName, "setPresentationProgress:fromLeading:", (self, orig, progress, fromLeading) => {
-      if (active && !!pref("blockHomeScreen") && fromLeading && progress > 0) {
-        orig(0.0, fromLeading);
-        return;
-      }
-      orig(progress, fromLeading);
-    });
-  }
-
-  // 3. Home Screen overscroll & Today View flags
-  for (const cName of ["SBRootFolderControllerConfiguration", "SBRootFolderController", "SBRootFolderView"]) {
-    safeHook(cName, "ignoresOverscrollOnFirstPageOrientations", (self, orig) => {
-      if (active && !!pref("blockHomeScreen")) return 0;
-      return orig();
-    });
-  }
-
-  for (const cName of ["SBRootFolderController", "SBRootFolderView", "SBIconController", "SBHIconManager"]) {
-    safeHook(cName, "isTodayViewPageHidden", (self, orig) => {
-      if (active && !!pref("blockHomeScreen")) return true;
-      return orig();
-    });
-    safeHook(cName, "isTodayViewAllowed", (self, orig) => {
-      if (active && !!pref("blockHomeScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "allowsTodayView", (self, orig) => {
-      if (active && !!pref("blockHomeScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "isTodayViewSupported", (self, orig) => {
-      if (active && !!pref("blockHomeScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "canShowLeadingCustomView", (self, orig) => {
-      if (active && !!pref("blockHomeScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "shouldShowLeadingCustomView", (self, orig) => {
-      if (active && !!pref("blockHomeScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "setLeadingCustomViewVisibilityProgress:", (self, orig, p) => {
-      if (active && !!pref("blockHomeScreen") && p > 0) {
-        orig(0.0);
-        return;
-      }
-      orig(p);
-    });
-    safeHook(cName, "setLeadingCustomViewVisible:animated:", (self, orig, visible, animated) => {
-      if (active && !!pref("blockHomeScreen") && visible) return;
-      orig(visible, animated);
-    });
-    safeHook(cName, "setTodayViewVisible:animated:", (self, orig, visible, animated) => {
-      if (active && !!pref("blockHomeScreen") && visible) return;
-      orig(visible, animated);
-    });
-    safeHook(cName, "presentTodayViewOverlayAnimated:", (self, orig, animated) => {
-      if (active && !!pref("blockHomeScreen")) return;
-      orig(animated);
-    });
-  }
-
-  // 4. System-wide Today View policy gate + Lock Screen hooks
-  safeHook("SBMainDisplayPolicyAggregator", "allowsCapabilityTodayView", (self, orig) => {
-    if (active && (!!pref("blockHomeScreen") || !!pref("blockLockScreen"))) return false;
-    return orig();
-  });
-  safeHook("SBMainDisplayPolicyAggregator", "allowsCapabilityTodayViewWithExplanation:", (self, orig, exp) => {
-    if (active && (!!pref("blockHomeScreen") || !!pref("blockLockScreen"))) return false;
-    return orig(exp);
-  });
-
-  for (const cName of ["CSCoverSheetViewController", "CSCoverSheetViewControllerBase", "CSMainPageView"]) {
-    safeHook(cName, "isTodayViewAllowed", (self, orig) => {
-      if (active && !!pref("blockLockScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "canShowTodayView", (self, orig) => {
-      if (active && !!pref("blockLockScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "_canShowTodayView", (self, orig) => {
-      if (active && !!pref("blockLockScreen")) return false;
-      return orig();
-    });
-    safeHook(cName, "presentTodayViewAnimated:", (self, orig, animated) => {
-      if (active && !!pref("blockLockScreen")) return;
-      orig(animated);
-    });
-  }
-
-  for (const cName of ["SBTodayViewController", "SBHomeScreenTodayViewController"]) {
-    safeHook(cName, "viewWillAppear:", (self, orig, animated) => {
-      orig(animated);
-      if (active && !!pref("hideTodayView")) {
-        try {
-          const v = self.view();
-          if (v) hideViewSafe(v, true);
-        } catch (e) {}
-      }
-    });
-  }
-}
-
-installHooks();
 apply(active);
 
 onPrefs(() => apply(active));

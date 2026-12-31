@@ -1,14 +1,14 @@
 {
   "id": "com.nightvibes33.notodayview",
   "name": "NoTodayView 📅",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "author": "ZYN",
   "section": "Home Screen",
-  "description": "Hard-stops swiping past Page 1 into Today View (even on rapid combos) without affecting keyboard or swipe-home.",
+  "description": "Zero-hook native UIScrollView lock that blocks Today View on both Home Screen and Lock Screen with zero keyboard or crash issues.",
   "prefs": [
     {
       "key": "blockHomeScreen",
-      "title": "Block Home Screen left swipe & Today View",
+      "title": "Block Home Screen Today View",
       "kind": "switch",
       "default": true
     },
@@ -20,13 +20,13 @@
     },
     {
       "key": "hideTodayView",
-      "title": "Hide Today View overlay if loaded",
+      "title": "Hide Today View container if loaded",
       "kind": "switch",
       "default": true
     },
     {
       "kind": "note",
-      "title": "Locks Page 1 left boundary natively in UIScrollView without touching keyboard or swipe-home. Switch off anytime to restore."
+      "title": "100% hook-free native scroll lock for Home Screen & Lock Screen. Switch off anytime to restore."
     }
   ]
 }
