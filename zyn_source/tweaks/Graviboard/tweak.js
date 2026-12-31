@@ -1,4 +1,4 @@
-// Graviboard 1.1.0 — Native 120Hz Home Screen icon gravity & collision physics for iOS 27 (jinsb)
+// Graviboard 1.1.2 — Native 120Hz Home Screen icon gravity & collision physics for iOS 27 (jinsb)
 // Built on UIKit Dynamics (UIDynamicAnimator + UIGravityBehavior + UICollisionBehavior +
 // UIDynamicItemBehavior + UIFieldBehavior), inspired by Kritanta's Gravitation & Conrad Kramer's Graviboard.
 // Never mutates SBIconListModel — saves each icon's exact home center and 120Hz spring-snaps back cleanly.
@@ -941,5 +941,5 @@
     }
   });
 
-  log(TAG_LOG + " loaded v1.1.0 (UIKit Dynamics 120Hz)");
+  log(TAG_LOG + " loaded v1.1.2 (UIKit Dynamics 120Hz)");
 })();

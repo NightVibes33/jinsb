@@ -1,41 +1,40 @@
 {
   "id": "com.nightvibes33.graviboard",
   "name": "Graviboard",
-  "version": "1.1.1",
-  "author": "NightVibes33 (ZYN)",
+  "version": "1.1.2",
+  "author": "ZYN",
+  "section": "Home Screen",
   "description": "Real-time 120Hz Home Screen icon gravity, collisions, tilt physics, and finger gravity powered by UIKit Dynamics (inspired by Graviboard & Kritanta's Gravitation). Shake or tap the Liquid Glass pill to drop icons; shake again, tap Reset, or swipe pages to spring them cleanly back into place.",
-  "minIOS": "16.0",
-  "icon": "icon.png",
   "prefs": [
     {
       "key": "shake",
-      "type": "toggle",
-      "label": "Shake to Toggle Gravity",
+      "kind": "switch",
+      "title": "Shake to Toggle Gravity",
       "default": true
     },
     {
       "key": "showPill",
-      "type": "toggle",
-      "label": "Floating Liquid Glass Pill",
+      "kind": "switch",
+      "title": "Floating Liquid Glass Pill",
       "default": true
     },
     {
       "key": "tilt",
-      "type": "toggle",
-      "label": "Tilt Gravity (Accelerometer)",
+      "kind": "switch",
+      "title": "Tilt Gravity (Accelerometer)",
       "default": true
     },
     {
       "key": "fingerGravity",
-      "type": "toggle",
-      "label": "Finger Gravity (Touch Pull)",
+      "kind": "switch",
+      "title": "Finger Gravity (Touch Pull)",
       "default": true
     },
     {
       "key": "gravity",
-      "type": "choice",
-      "label": "Gravity Strength",
-      "choices": [
+      "kind": "choice",
+      "title": "Gravity Strength",
+      "options": [
         "Moon",
         "Earth",
         "Heavy"
@@ -44,9 +43,9 @@
     },
     {
       "key": "bounce",
-      "type": "choice",
-      "label": "Bounciness",
-      "choices": [
+      "kind": "choice",
+      "title": "Bounciness",
+      "options": [
         "Low",
         "Medium",
         "Super Bouncy"
@@ -54,8 +53,8 @@
       "default": "Medium"
     },
     {
-      "type": "note",
-      "label": "Shake your iPhone or tap the top-right Drop pill to let icons fall at 120Hz. Touch and drag to pull icons with Finger Gravity. Tap Reset, shake again, or swipe pages to spring icons back cleanly."
+      "kind": "note",
+      "title": "Shake your iPhone or tap the top-right Drop pill to let icons fall at 120Hz. Touch and drag to pull icons with Finger Gravity. Tap Reset, shake again, or swipe pages to spring icons back cleanly."
     }
   ]
 }
