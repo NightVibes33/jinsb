@@ -1,7 +1,7 @@
 {
   "id": "com.nightvibes33.appdata",
   "name": "AppData",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "ZYN",
   "description": "View & manage app data right from the Home Screen Haptic Touch menu — version, size, bundle ID, clear badges, clear caches, App Store link, and containers.",
   "section": "Utilities",

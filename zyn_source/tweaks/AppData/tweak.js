@@ -3,7 +3,7 @@
 // clear badges, clear caches, open App Store page, and copy/open containers.
 
 (function () {
-  var VER = "1.0.0";
+  var VER = "1.0.1";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_CLOSE = 773100;
@@ -102,23 +102,32 @@
     return UF.systemFontOfSize_(size);
   }
 
-  // ---- App info extraction ----
+  // ---- App info extraction (matches MilkyWay's verified iOS 27.0.1 selectors first) ----
   function getBundleID(iconView) {
     if (!iconView) return null;
     if (hasSel(iconView, "isFolderIcon") && safe(function () { return iconView.isFolderIcon(); }, false)) return null;
-    var icon = safe(function () { return iconView.icon(); }, null);
-    if (!icon) return null;
     var bid = null;
-    if (hasSel(icon, "applicationBundleID")) bid = safe(function () { return icon.applicationBundleID(); }, null);
-    if (!bid && hasSel(icon, "application")) {
-      var app = safe(function () { return icon.application(); }, null);
-      if (app && hasSel(app, "bundleIdentifier")) bid = safe(function () { return app.bundleIdentifier(); }, null);
+    if (hasSel(iconView, "applicationBundleIdentifier")) {
+      bid = safe(function () { return iconView.applicationBundleIdentifier(); }, null);
     }
-    if (!bid && hasSel(icon, "leafIdentifier")) {
-      var lid = safe(function () { return icon.leafIdentifier(); }, null);
-      if (lid && typeof lid === "string" && lid.indexOf(".") !== -1) bid = lid;
+    if (!bid && hasSel(iconView, "applicationBundleIdentifierForShortcuts")) {
+      bid = safe(function () { return iconView.applicationBundleIdentifierForShortcuts(); }, null);
     }
-    return bid ? String(bid) : null;
+    if (!bid) {
+      var icon = safe(function () { return iconView.icon(); }, null);
+      if (icon) {
+        if (hasSel(icon, "applicationBundleID")) bid = safe(function () { return icon.applicationBundleID(); }, null);
+        if (!bid && hasSel(icon, "application")) {
+          var app = safe(function () { return icon.application(); }, null);
+          if (app && hasSel(app, "bundleIdentifier")) bid = safe(function () { return app.bundleIdentifier(); }, null);
+        }
+        if (!bid && hasSel(icon, "leafIdentifier")) {
+          var lid = safe(function () { return icon.leafIdentifier(); }, null);
+          if (lid && typeof lid === "string" && lid.indexOf(".") !== -1) bid = lid;
+        }
+      }
+    }
+    return bid ? strVal(bid) : null;
   }
 
   function calcDirSize(path, maxFiles) {
@@ -166,7 +175,7 @@
   }
 
   function collectAppInfo(iconView, bid) {
-    var icon = safe(function () { return iconView.icon(); }, null);
+    var icon = safe(function () { return iconView ? iconView.icon() : null; }, null);
     var app = null;
     if (icon && hasSel(icon, "application")) app = safe(function () { return icon.application(); }, null);
     if (!app) {
@@ -285,12 +294,12 @@
     lbl.setTextColor_(textColor);
     if (align !== undefined) lbl.setTextAlignment_(align);
     if (lines !== undefined) lbl.setNumberOfLines_(lines);
-    lbl.setLineBreakMode_(4); // NSLineBreakByTruncatingTail
+    lbl.setLineBreakMode_(4);
     return lbl;
   }
 
   function makeButton(frame, tag, bgColor, radius) {
-    var btn = cls("UIButton").buttonWithType_(0); // UIButtonTypeCustom
+    var btn = cls("UIButton").buttonWithType_(0);
     btn.setFrame_(frame);
     btn.setTag_(tag);
     if (bgColor) btn.setBackgroundColor_(bgColor);
@@ -299,7 +308,7 @@
       ly.setCornerRadius_(radius);
       ly.setMasksToBounds_(true);
     }
-    btn.addTarget_action_forControlEvents_(btn, "layoutIfNeeded", 64); // UIControlEventTouchUpInside
+    btn.addTarget_action_forControlEvents_(btn, "layoutIfNeeded", 64);
     return btn;
   }
 
@@ -324,191 +333,184 @@
   }
 
   function presentAppDataSheet(iconView, bid) {
-    dismissSheet();
+    try {
+      dismissSheet();
 
-    var info = collectAppInfo(iconView, bid);
-    var host = safe(function () { return iconView ? iconView.window() : null; }, null);
-    if (!host) {
-      host = safe(function () {
-        var ic = cls("SBIconController").sharedInstance();
-        return ic ? ic.view() : null;
+      var info = collectAppInfo(iconView, bid);
+      var host = safe(function () { return iconView ? iconView.window() : null; }, null);
+      if (!host) {
+        host = safe(function () {
+          var ic = cls("SBIconController").sharedInstance();
+          return ic ? ic.view() : null;
+        }, null);
+      }
+      if (!host) {
+        log("[AppData] no host window for " + bid);
+        return;
+      }
+
+      var isLight = pref("theme") === "Light";
+      var W = device.width || 393;
+      var H = device.height || 852;
+      var pad = 16;
+      var cardW = W - pad * 2;
+      var cardH = 448;
+      var cardY = H - cardH - 26;
+
+      var textPrimary = isLight ? color(17, 24, 39, 1) : color(248, 250, 252, 1);
+      var textSecondary = isLight ? color(75, 85, 99, 1) : color(156, 163, 175, 1);
+      var tileBg = isLight ? color(0, 0, 0, 0.06) : color(255, 255, 255, 0.09);
+      var rowBg = isLight ? color(0, 0, 0, 0.05) : color(255, 255, 255, 0.07);
+      var accent = color(56, 189, 248, 1);
+      var danger = color(248, 113, 113, 1);
+
+      var overlay = cls("UIView").alloc().initWithFrame_([0, 0, W, H]);
+      overlay.setBackgroundColor_(color(0, 0, 0, 0.42));
+      whenGone(overlay, "setHidden:", 1);
+
+      var backdrop = makeButton([0, 0, W, H], TAG_CLOSE, color(0, 0, 0, 0), 0);
+      overlay.addSubview_(backdrop);
+
+      var card = cls("UIView").alloc().initWithFrame_([pad, cardY, cardW, cardH]);
+      card.setBackgroundColor_(isLight ? color(245, 247, 252, 0.94) : color(22, 26, 36, 0.94));
+      var cardLayer = card.layer();
+      cardLayer.setCornerRadius_(28);
+      cardLayer.setMasksToBounds_(true);
+      safe(function () {
+        cardLayer.setBorderWidth_(1);
+        cardLayer.setBorderColor_(isLight ? color(0, 0, 0, 0.08).CGColor() : color(255, 255, 255, 0.12).CGColor());
       }, null);
+
+      safe(function () {
+        var blur = cls("UIBlurEffect").effectWithStyle_(isLight ? 1 : 2);
+        var vev = cls("UIVisualEffectView").alloc().initWithEffect_(blur);
+        vev.setFrame_([0, 0, cardW, cardH]);
+        card.addSubview_(vev);
+      }, null);
+
+      var grabber = cls("UIView").alloc().initWithFrame_([(cardW - 38) / 2, 9, 38, 4]);
+      grabber.setBackgroundColor_(isLight ? color(0, 0, 0, 0.22) : color(255, 255, 255, 0.28));
+      grabber.layer().setCornerRadius_(2);
+      card.addSubview_(grabber);
+
+      var closeBtn = makeButton([cardW - 44, 14, 30, 30], TAG_CLOSE, tileBg, 15);
+      var closeLbl = makeLabel([0, 0, 30, 30], "✕", font(13, "bold"), textSecondary, 1, 1);
+      closeLbl.setUserInteractionEnabled_(false);
+      closeBtn.addSubview_(closeLbl);
+      card.addSubview_(closeBtn);
+
+      var hx = 18;
+      var hy = 26;
+      if (info.iconImg) {
+        var iv = cls("UIImageView").alloc().initWithFrame_([hx, hy, 56, 56]);
+        iv.setImage_(info.iconImg);
+        iv.layer().setCornerRadius_(13);
+        iv.layer().setMasksToBounds_(true);
+        card.addSubview_(iv);
+      } else {
+        var ph = cls("UIView").alloc().initWithFrame_([hx, hy, 56, 56]);
+        ph.setBackgroundColor_(accent);
+        ph.layer().setCornerRadius_(13);
+        var phLbl = makeLabel([0, 0, 56, 56], (info.name || "A").charAt(0).toUpperCase(), font(24, "bold"), color(255, 255, 255, 1), 1, 1);
+        ph.addSubview_(phLbl);
+        card.addSubview_(ph);
+      }
+
+      var tx = hx + 68;
+      var tw = cardW - tx - 50;
+      card.addSubview_(makeLabel([tx, hy + 2, tw, 24], info.name, font(19, "bold"), textPrimary, 0, 1));
+
+      var verStr = info.shortVer ? ("v" + info.shortVer + (info.buildVer ? " (" + info.buildVer + ")" : "")) : (info.buildVer ? "Build " + info.buildVer : "iOS App");
+      var sizeStr = info.staticBytes > 0 ? ("  •  " + formatBytes(info.staticBytes)) : "";
+      card.addSubview_(makeLabel([tx, hy + 26, tw, 18], verStr + sizeStr, font(12.5, "med"), textSecondary, 0, 1));
+
+      var bidBtn = makeButton([hx, hy + 66, cardW - hx * 2, 34], TAG_COPY_BID, rowBg, 10);
+      var bidLbl = makeLabel([10, 0, cardW - hx * 2 - 64, 34], info.bid, font(12, "mono"), textPrimary, 0, 1);
+      bidLbl.setUserInteractionEnabled_(false);
+      var bidCopyLbl = makeLabel([cardW - hx * 2 - 54, 0, 44, 34], "Copy", font(11.5, "semi"), accent, 2, 1);
+      bidCopyLbl.setUserInteractionEnabled_(false);
+      bidBtn.addSubview_(bidLbl);
+      bidBtn.addSubview_(bidCopyLbl);
+      card.addSubview_(bidBtn);
+
+      var ay = hy + 112;
+      var gap = 8;
+      var tileW = (cardW - hx * 2 - gap * 3) / 4;
+      var tileH = 66;
+
+      function addActionTile(idx, tag, title, subtitle, tint) {
+        var x = hx + idx * (tileW + gap);
+        var b = makeButton([x, ay, tileW, tileH], tag, tileBg, 14);
+        var t = makeLabel([4, 10, tileW - 8, 22], title, font(12, "semi"), tint || textPrimary, 1, 1);
+        t.setUserInteractionEnabled_(false);
+        var s = makeLabel([4, 34, tileW - 8, 20], subtitle, font(11, "med"), textSecondary, 1, 1);
+        s.setUserInteractionEnabled_(false);
+        b.addSubview_(t);
+        b.addSubview_(s);
+        card.addSubview_(b);
+        return { btn: b, title: t, sub: s };
+      }
+
+      var badgeSub = info.badgeText ? ("Badge: " + info.badgeText) : "No Badge";
+      var cacheSub = info.cacheReadable ? formatBytes(info.cacheBytes) : (info.dynamicBytes > 0 ? formatBytes(info.dynamicBytes) : "Caches");
+      var storeSub = info.itemID > 0 ? "Open" : "System";
+
+      var badgeTile = addActionTile(0, TAG_CLEAR_BADGE, "Clear Badge", badgeSub, info.badgeText ? accent : textPrimary);
+      var cacheTile = addActionTile(1, TAG_CLEAR_CACHE, "Clear Cache", cacheSub, danger);
+      addActionTile(2, TAG_APPSTORE, "App Store", storeSub, info.itemID > 0 ? accent : textSecondary);
+      addActionTile(3, TAG_COPY_ALL, "Copy Info", "All Data", accent);
+
+      var sy = ay + tileH + 14;
+      var storageText = "STORAGE  •  App " + formatBytes(info.staticBytes) + "   Data " + formatBytes(info.dynamicBytes);
+      card.addSubview_(makeLabel([hx + 2, sy, cardW - hx * 2, 16], storageText, font(11, "semi"), textSecondary, 0, 1));
+
+      var ry = sy + 22;
+      var rowH = 44;
+      var rowGap = 8;
+      var filzaOn = !!pref("filza");
+      var actionHint = filzaOn ? "Filza" : "Copy";
+
+      function addContainerRow(index, tag, label, valueText) {
+        var y = ry + index * (rowH + rowGap);
+        var b = makeButton([hx, y, cardW - hx * 2, rowH], tag, rowBg, 12);
+        var l1 = makeLabel([12, 5, cardW - hx * 2 - 66, 16], label, font(12.5, "semi"), textPrimary, 0, 1);
+        l1.setUserInteractionEnabled_(false);
+        var l2 = makeLabel([12, 22, cardW - hx * 2 - 66, 16], valueText || "Unavailable", font(11, "mono"), textSecondary, 0, 1);
+        l2.setUserInteractionEnabled_(false);
+        var r = makeLabel([cardW - hx * 2 - 54, 0, 44, rowH], valueText ? actionHint : "—", font(11.5, "semi"), valueText ? accent : textSecondary, 2, 1);
+        r.setUserInteractionEnabled_(false);
+        b.addSubview_(l1);
+        b.addSubview_(l2);
+        b.addSubview_(r);
+        card.addSubview_(b);
+      }
+
+      addContainerRow(0, TAG_BUNDLE_PATH, "Bundle Container", info.bundlePath);
+      addContainerRow(1, TAG_DATA_PATH, "Data Container", info.dataPath);
+      var groupSummary = info.groupPaths.length > 0
+        ? (info.groupPaths.length + " group" + (info.groupPaths.length === 1 ? "" : "s") + " — " + info.groupPaths[0].id)
+        : "";
+      addContainerRow(2, TAG_GROUPS_PATH, "App Groups", groupSummary);
+
+      var toastLabel = makeLabel([hx, cardH - 26, cardW - hx * 2, 20], "", font(12, "semi"), accent, 1, 1);
+      toastLabel.setAlpha_(0.0);
+      card.addSubview_(toastLabel);
+
+      overlay.addSubview_(card);
+      host.addSubview_(overlay);
+
+      activeOverlay = overlay;
+      activeState = {
+        info: info,
+        bidCopyLbl: bidCopyLbl,
+        badgeTile: badgeTile,
+        cacheTile: cacheTile,
+        toastLabel: toastLabel
+      };
+      log("[AppData] sheet opened for " + info.bid + " (" + info.name + ")");
+    } catch (e) {
+      log("[AppData] sheet error: " + String(e));
     }
-    if (!host) {
-      log("[AppData] no host window for " + bid);
-      return;
-    }
-
-    var isLight = pref("theme") === "Light";
-    var W = device.width || 393;
-    var H = device.height || 852;
-    var pad = 16;
-    var cardW = W - pad * 2;
-    var cardH = 448;
-    var cardY = H - cardH - 26;
-
-    var textPrimary = isLight ? color(17, 24, 39, 1) : color(248, 250, 252, 1);
-    var textSecondary = isLight ? color(75, 85, 99, 1) : color(156, 163, 175, 1);
-    var tileBg = isLight ? color(0, 0, 0, 0.06) : color(255, 255, 255, 0.09);
-    var rowBg = isLight ? color(0, 0, 0, 0.05) : color(255, 255, 255, 0.07);
-    var accent = color(56, 189, 248, 1);
-    var danger = color(248, 113, 113, 1);
-
-    // Root overlay container
-    var overlay = cls("UIView").alloc().initWithFrame_([0, 0, W, H]);
-    overlay.setBackgroundColor_(color(0, 0, 0, 0.42));
-    whenGone(overlay, "setHidden:", 1);
-
-    // Fullscreen dismiss backdrop button
-    var backdrop = makeButton([0, 0, W, H], TAG_CLOSE, color(0, 0, 0, 0), 0);
-    overlay.addSubview_(backdrop);
-
-    // Bottom sheet card
-    var card = cls("UIView").alloc().initWithFrame_([pad, cardY, cardW, cardH]);
-    card.setBackgroundColor_(isLight ? color(245, 247, 252, 0.92) : color(22, 26, 36, 0.92));
-    var cardLayer = card.layer();
-    cardLayer.setCornerRadius_(28);
-    cardLayer.setMasksToBounds_(true);
-    safe(function () {
-      cardLayer.setBorderWidth_(1);
-      cardLayer.setBorderColor_(isLight ? color(0, 0, 0, 0.08).CGColor() : color(255, 255, 255, 0.12).CGColor());
-    }, null);
-
-    // Frosted blur behind card content
-    safe(function () {
-      var blur = cls("UIBlurEffect").effectWithStyle_(isLight ? 1 : 2); // Light / Dark
-      var vev = cls("UIVisualEffectView").alloc().initWithEffect_(blur);
-      vev.setFrame_([0, 0, cardW, cardH]);
-      card.addSubview_(vev);
-    }, null);
-
-    // Grabber pill
-    var grabber = cls("UIView").alloc().initWithFrame_([(cardW - 38) / 2, 9, 38, 4]);
-    grabber.setBackgroundColor_(isLight ? color(0, 0, 0, 0.22) : color(255, 255, 255, 0.28));
-    grabber.layer().setCornerRadius_(2);
-    card.addSubview_(grabber);
-
-    // Close button (top-right)
-    var closeBtn = makeButton([cardW - 44, 14, 30, 30], TAG_CLOSE, tileBg, 15);
-    var closeLbl = makeLabel([0, 0, 30, 30], "✕", font(13, "bold"), textSecondary, 1, 1);
-    closeLbl.setUserInteractionEnabled_(false);
-    closeBtn.addSubview_(closeLbl);
-    card.addSubview_(closeBtn);
-
-    // ---- Header: App Icon + Name + Version/Size ----
-    var hx = 18;
-    var hy = 26;
-    if (info.iconImg) {
-      var iv = cls("UIImageView").alloc().initWithFrame_([hx, hy, 56, 56]);
-      iv.setImage_(info.iconImg);
-      iv.layer().setCornerRadius_(13);
-      iv.layer().setMasksToBounds_(true);
-      card.addSubview_(iv);
-    } else {
-      var ph = cls("UIView").alloc().initWithFrame_([hx, hy, 56, 56]);
-      ph.setBackgroundColor_(accent);
-      ph.layer().setCornerRadius_(13);
-      var phLbl = makeLabel([0, 0, 56, 56], (info.name || "A").charAt(0).toUpperCase(), font(24, "bold"), color(255, 255, 255, 1), 1, 1);
-      ph.addSubview_(phLbl);
-      card.addSubview_(ph);
-    }
-
-    var tx = hx + 68;
-    var tw = cardW - tx - 50;
-    card.addSubview_(makeLabel([tx, hy + 2, tw, 24], info.name, font(19, "bold"), textPrimary, 0, 1));
-
-    var verStr = info.shortVer ? ("v" + info.shortVer + (info.buildVer ? " (" + info.buildVer + ")" : "")) : (info.buildVer ? "Build " + info.buildVer : "iOS App");
-    var sizeStr = info.staticBytes > 0 ? ("  •  " + formatBytes(info.staticBytes)) : "";
-    card.addSubview_(makeLabel([tx, hy + 26, tw, 18], verStr + sizeStr, font(12.5, "med"), textSecondary, 0, 1));
-
-    // Bundle ID tap-to-copy pill
-    var bidBtn = makeButton([hx, hy + 66, cardW - hx * 2, 34], TAG_COPY_BID, rowBg, 10);
-    var bidLbl = makeLabel([10, 0, cardW - hx * 2 - 64, 34], info.bid, font(12, "mono"), textPrimary, 0, 1);
-    bidLbl.setUserInteractionEnabled_(false);
-    var bidCopyLbl = makeLabel([cardW - hx * 2 - 54, 0, 44, 34], "Copy", font(11.5, "semi"), accent, 2, 1);
-    bidCopyLbl.setUserInteractionEnabled_(false);
-    bidBtn.addSubview_(bidLbl);
-    bidBtn.addSubview_(bidCopyLbl);
-    card.addSubview_(bidBtn);
-
-    // ---- Manage Actions Row (4 tiles: Clear Badge, Clear Caches, App Store, Copy Info) ----
-    var ay = hy + 112;
-    var gap = 8;
-    var tileW = (cardW - hx * 2 - gap * 3) / 4;
-    var tileH = 66;
-
-    function addActionTile(idx, tag, title, subtitle, tint) {
-      var x = hx + idx * (tileW + gap);
-      var b = makeButton([x, ay, tileW, tileH], tag, tileBg, 14);
-      var t = makeLabel([4, 10, tileW - 8, 22], title, font(12, "semi"), tint || textPrimary, 1, 1);
-      t.setUserInteractionEnabled_(false);
-      var s = makeLabel([4, 34, tileW - 8, 20], subtitle, font(11, "med"), textSecondary, 1, 1);
-      s.setUserInteractionEnabled_(false);
-      b.addSubview_(t);
-      b.addSubview_(s);
-      card.addSubview_(b);
-      return { btn: b, title: t, sub: s };
-    }
-
-    var badgeSub = info.badgeText ? ("Badge: " + info.badgeText) : "No Badge";
-    var cacheSub = info.cacheReadable ? formatBytes(info.cacheBytes) : (info.dynamicBytes > 0 ? formatBytes(info.dynamicBytes) : "Caches");
-    var storeSub = info.itemID > 0 ? "Open" : "System";
-
-    var badgeTile = addActionTile(0, TAG_CLEAR_BADGE, "Clear Badge", badgeSub, info.badgeText ? accent : textPrimary);
-    var cacheTile = addActionTile(1, TAG_CLEAR_CACHE, "Clear Cache", cacheSub, danger);
-    var storeTile = addActionTile(2, TAG_APPSTORE, "App Store", storeSub, info.itemID > 0 ? accent : textSecondary);
-    var copyTile = addActionTile(3, TAG_COPY_ALL, "Copy Info", "All Data", accent);
-
-    // ---- Storage & Containers Section ----
-    var sy = ay + tileH + 14;
-    var storageText = "STORAGE  •  App " + formatBytes(info.staticBytes) + "   Data " + formatBytes(info.dynamicBytes);
-    card.addSubview_(makeLabel([hx + 2, sy, cardW - hx * 2, 16], storageText, font(11, "semi"), textSecondary, 0, 1));
-
-    var ry = sy + 22;
-    var rowH = 44;
-    var rowGap = 8;
-    var filzaOn = !!pref("filza");
-    var actionHint = filzaOn ? "Filza" : "Copy";
-
-    function addContainerRow(index, tag, label, valueText) {
-      var y = ry + index * (rowH + rowGap);
-      var b = makeButton([hx, y, cardW - hx * 2, rowH], tag, rowBg, 12);
-      var l1 = makeLabel([12, 5, cardW - hx * 2 - 66, 16], label, font(12.5, "semi"), textPrimary, 0, 1);
-      l1.setUserInteractionEnabled_(false);
-      var l2 = makeLabel([12, 22, cardW - hx * 2 - 66, 16], valueText || "Unavailable", font(11, "mono"), textSecondary, 0, 1);
-      l2.setUserInteractionEnabled_(false);
-      var r = makeLabel([cardW - hx * 2 - 54, 0, 44, rowH], valueText ? actionHint : "—", font(11.5, "semi"), valueText ? accent : textSecondary, 2, 1);
-      r.setUserInteractionEnabled_(false);
-      b.addSubview_(l1);
-      b.addSubview_(l2);
-      b.addSubview_(r);
-      card.addSubview_(b);
-    }
-
-    addContainerRow(0, TAG_BUNDLE_PATH, "Bundle Container", info.bundlePath);
-    addContainerRow(1, TAG_DATA_PATH, "Data Container", info.dataPath);
-    var groupSummary = info.groupPaths.length > 0
-      ? (info.groupPaths.length + " group" + (info.groupPaths.length === 1 ? "" : "s") + " — " + info.groupPaths[0].id)
-      : "No App Groups";
-    addContainerRow(2, TAG_GROUPS_PATH, "App Groups", info.groupPaths.length > 0 ? groupSummary : "");
-
-    // Toast feedback banner at bottom of card
-    var toastLabel = makeLabel([hx, cardH - 26, cardW - hx * 2, 20], "", font(12, "semi"), accent, 1, 1);
-    toastLabel.setAlpha_(0.0);
-    card.addSubview_(toastLabel);
-
-    overlay.addSubview_(card);
-    host.addSubview_(overlay);
-
-    activeOverlay = overlay;
-    activeState = {
-      info: info,
-      bidCopyLbl: bidCopyLbl,
-      badgeTile: badgeTile,
-      cacheTile: cacheTile,
-      toastLabel: toastLabel
-    };
-    log("[AppData] opened for " + info.bid + " (" + info.name + ")");
   }
 
   function handleActionTag(tag) {
@@ -599,77 +601,65 @@
     }
   }
 
-  // ---- Shortcut Item Builder ----
+  // ---- Shortcut Item Builder (matches MilkyWay's verified iOS 27.0.1 approach) ----
   function makeShortcutItem(bid) {
     var ItemCls = cls("SBSApplicationShortcutItem");
     if (!ItemCls) return null;
     var item = ItemCls.alloc().init();
-    item.setType_(ITEM_TYPE);
     item.setLocalizedTitle_("AppData");
-    if (bid && hasSel(item, "setBundleIdentifierToLaunch:")) {
-      safe(function () { item.setBundleIdentifierToLaunch_(bid); }, null);
-    }
-    safe(function () {
-      var SysIcon = cls("SBSApplicationShortcutSystemIcon");
-      if (SysIcon) {
-        var ic = null;
-        if (hasSel(SysIcon.alloc(), "initWithSystemImageName:")) {
-          ic = SysIcon.alloc().initWithSystemImageName_("info.circle");
-        } else if (hasSel(SysIcon.alloc(), "initWithType:")) {
-          ic = SysIcon.alloc().initWithType_(0);
-        }
-        if (ic) item.setIcon_(ic);
-      }
-    }, null);
+    item.setBundleIdentifierToLaunch_(bid);
+    item.setType_(ITEM_TYPE);
     return item;
   }
 
   function isAppDataItem(item) {
-    if (!item || !hasSel(item, "type")) return false;
+    if (!item) return false;
     return safe(function () { return strVal(item.type()) === ITEM_TYPE; }, false);
+  }
+
+  function appendAppDataItem(res, bid) {
+    var adItem = makeShortcutItem(bid);
+    if (!adItem) return res;
+    try {
+      if (!res) {
+        return cls("NSArray").arrayWithObject_(adItem);
+      }
+      var count = numVal(res.count());
+      for (var i = 0; i < count; i++) {
+        if (isAppDataItem(res.objectAtIndex_(i))) return res;
+      }
+      return res.arrayByAddingObject_(adItem);
+    } catch (e) {
+      log("[AppData] append error: " + String(e));
+      return res;
+    }
   }
 
   // ---- Install Hooks ----
   var hooked = 0;
 
-  if (cls("SBHIconViewApplicationShortcutsContextMenuProvider")) {
-    hook("SBHIconViewApplicationShortcutsContextMenuProvider", "effectiveApplicationShortcutItemsForIconView:", function (self, orig, iconView) {
+  if (cls("SBIconView")) {
+    hook("SBIconView", "applicationShortcutItems", function (self, orig) {
       var res = orig();
       if (!enabled) return res;
-      var bid = getBundleID(iconView);
+      var bid = getBundleID(self);
       if (!bid) return res;
-
-      var adItem = makeShortcutItem(bid);
-      if (!adItem) return res;
-
-      return safe(function () {
-        var mut;
-        if (!res) {
-          mut = cls("NSMutableArray").array();
-        } else if (Array.isArray(res)) {
-          mut = cls("NSMutableArray").array();
-          for (var i = 0; i < res.length; i++) mut.addObject_(res[i]);
-        } else {
-          mut = res.mutableCopy();
-        }
-        // Dedupe if already present
-        var count = numVal(mut.count());
-        for (var j = 0; j < count; j++) {
-          if (isAppDataItem(mut.objectAtIndex_(j))) return mut;
-        }
-        mut.addObject_(adItem);
-        return mut;
-      }, res);
+      var out = appendAppDataItem(res, bid);
+      log("[AppData] menu item added for " + bid);
+      return out;
     });
     hooked++;
+  }
 
+  if (cls("SBHIconViewApplicationShortcutsContextMenuProvider")) {
     hook("SBHIconViewApplicationShortcutsContextMenuProvider", "shouldActivateApplicationShortcutItem:atIndex:forIconView:", function (self, orig, item, idx, iconView) {
       if (enabled && isAppDataItem(item)) {
-        var bid = getBundleID(iconView);
+        var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
+        log("[AppData] tapped for " + bid);
         if (bid) {
           after(0.08, function () { presentAppDataSheet(iconView, bid); });
         }
-        return false; // handled; do not launch app
+        return false;
       }
       return orig();
     });
@@ -677,7 +667,8 @@
 
     hook("+SBHIconViewApplicationShortcutsContextMenuProvider", "activateShortcut:withBundleIdentifier:forIconView:", function (self, orig, item, bid, iconView) {
       if (enabled && isAppDataItem(item)) {
-        var targetBid = bid ? strVal(bid) : getBundleID(iconView);
+        var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
+        log("[AppData] activated for " + targetBid);
         if (targetBid) {
           after(0.08, function () { presentAppDataSheet(iconView, targetBid); });
         }
@@ -688,7 +679,6 @@
     hooked++;
   }
 
-  // Lightweight button action dispatcher (only intercepts our TAG_BASE..TAG_BASE+19 tags)
   if (cls("UIControl")) {
     hook("UIControl", "sendAction:to:forEvent:", function (self, orig, action, target, event) {
       if (activeOverlay) {
