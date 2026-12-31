@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.1.1";
+  var VER = "1.1.2";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -520,6 +520,64 @@
     return removed;
   }
 
+  function calcDirSize(dirPath, budget) {
+    if (!dirPath) return 0;
+    var total = 0;
+    safe(function () {
+      var fm = cls("NSFileManager").defaultManager();
+      if (!fm || !fm.fileExistsAtPath_(dirPath)) return;
+      var items = null;
+      if (hasSel(fm, "subpathsOfDirectoryAtPath:error:")) {
+        items = fm.subpathsOfDirectoryAtPath_error_(dirPath, 0);
+      }
+      if (!items && hasSel(fm, "contentsOfDirectoryAtPath:error:")) {
+        items = fm.contentsOfDirectoryAtPath_error_(dirPath, 0);
+      }
+      if (!items) return;
+      var count = arrLen(items);
+      for (var i = 0; i < count; i++) {
+        if (budget.count >= budget.max) {
+          budget.capped = true;
+          return;
+        }
+        var rel = cleanStr(strVal(arrAt(items, i)));
+        if (!rel || rel === "." || rel === "..") continue;
+        budget.count++;
+        var attrs = safe(function () {
+          return fm.attributesOfItemAtPath_error_(dirPath + "/" + rel, 0);
+        }, null);
+        if (!attrs) continue;
+        var ftype = safe(function () {
+          return hasSel(attrs, "fileType") ? strVal(attrs.fileType()) : strVal(dictGet(attrs, "NSFileType"));
+        }, "");
+        if (ftype === "NSFileTypeDirectory") continue;
+        var sz = safe(function () {
+          return hasSel(attrs, "fileSize") ? numVal(attrs.fileSize()) : numVal(dictGet(attrs, "NSFileSize"));
+        }, 0);
+        if (sz > 0) total += sz;
+      }
+    });
+    return total;
+  }
+
+  function calcCacheSize(dataPath, appGroups) {
+    var budget = { count: 0, max: 350, capped: false };
+    var bytes = 0;
+    if (dataPath) {
+      bytes += calcDirSize(dataPath + "/Library/Caches", budget);
+      bytes += calcDirSize(dataPath + "/tmp", budget);
+    }
+    if (appGroups && appGroups.length > 0) {
+      for (var i = 0; i < appGroups.length; i++) {
+        if (budget.capped) break;
+        if (appGroups[i] && appGroups[i].path) {
+          bytes += calcDirSize(appGroups[i].path + "/Library/Caches", budget);
+        }
+      }
+    }
+    return { bytes: bytes, files: budget.count, capped: budget.capped };
+  }
+
   function extractGroupsFromDict(dict, outList, seen) {
     if (!dict) return;
     safe(function () {
@@ -704,6 +762,18 @@
       return !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
     }, false);
 
+    var cacheInfo = calcCacheSize(dataPath, appGroups);
+    var dataSizeBytes = dynamicBytes;
+    var dataSizeCapped = false;
+    if (dataSizeBytes <= 0 && dataPath) {
+      var dBudget = { count: 0, max: 350, capped: false };
+      dataSizeBytes = calcDirSize(dataPath + "/Library", dBudget) +
+                      calcDirSize(dataPath + "/Documents", dBudget) +
+                      calcDirSize(dataPath + "/tmp", dBudget);
+      dataSizeCapped = dBudget.capped;
+      if (dataSizeBytes < cacheInfo.bytes) dataSizeBytes = cacheInfo.bytes;
+    }
+
     var iconImg = getIconImage(iconView, bid);
 
     log("[AppData] probe " + bid +
@@ -717,6 +787,7 @@
       " data=" + (dataPath ? "ok" : "none") +
       " groups=" + appGroups.length +
       " disk=" + staticBytes + "/" + dynamicBytes +
+      " cache=" + cacheInfo.bytes + (cacheInfo.capped ? "+" : "") + "(" + cacheInfo.files + ")" +
       " icon=" + (iconImg ? 1 : 0));
 
     return {
@@ -729,7 +800,10 @@
       appGroups: appGroups,
       staticBytes: staticBytes,
       dynamicBytes: dynamicBytes,
-      dataSizeBytes: dynamicBytes,
+      dataSizeBytes: dataSizeBytes,
+      dataSizeCapped: dataSizeCapped,
+      cacheBytes: cacheInfo.bytes,
+      cacheCapped: cacheInfo.capped,
       badgeCount: getBadgeCount(sbApp),
       hasAppStoreApp: itemID > 0,
       itemID: itemID,
@@ -1205,18 +1279,42 @@
     });
 
     // 2. Clear Caches
-    addActionBarItem(1, "Clear\nCaches", data.dataPath ? "Caches" : "0", ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
+    var cacheDetailStr = !data.dataPath
+      ? "0 B"
+      : (formatBytes(data.cacheBytes) + (data.cacheCapped ? "+" : ""));
+    var dataDetailStr = !data.dataPath
+      ? "0 B"
+      : (data.dataSizeBytes > 0 ? (formatBytes(data.dataSizeBytes) + (data.dataSizeCapped ? "+" : "")) : "0 B");
+    var dataActionItem = null;
+
+    var cacheActionItem = addActionBarItem(1, "Clear\nCaches", cacheDetailStr, ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
+      var clearedBytes = data.cacheBytes || 0;
       var n = 0;
       if (data.dataPath) {
         n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
         n += deleteContentsOfDir(data.dataPath + "/tmp");
       }
-      dLbl.setText_("0 items");
+      if (data.appGroups && data.appGroups.length > 0) {
+        for (var gi = 0; gi < data.appGroups.length; gi++) {
+          if (data.appGroups[gi] && data.appGroups[gi].path) {
+            n += deleteContentsOfDir(data.appGroups[gi].path + "/Library/Caches");
+          }
+        }
+      }
+      data.cacheBytes = 0;
+      data.cacheCapped = false;
+      dLbl.setText_("0 B");
+      if (data.dataSizeBytes > 0 && clearedBytes > 0) {
+        data.dataSizeBytes = Math.max(0, data.dataSizeBytes - clearedBytes);
+        if (dataActionItem && dataActionItem.detailLbl) {
+          safe(function () { dataActionItem.detailLbl.setText_(formatBytes(data.dataSizeBytes)); });
+        }
+      }
       showToast("Cleared caches (" + n + " items)");
     });
 
     // 3. Clear App Data (2-tap confirm)
-    addActionBarItem(2, "Clear App\nData", data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "Data", ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
+    dataActionItem = addActionBarItem(2, "Clear App\nData", dataDetailStr, ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
       if (!clearDataConfirm) {
         clearDataConfirm = true;
         dLbl.setText_("Tap Again");
@@ -1226,7 +1324,7 @@
           clearDataConfirm = false;
           if (sheetGen === myGen && activeOverlay) {
             safe(function () {
-              dLbl.setText_(data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "Data");
+              dLbl.setText_(data.dataSizeBytes > 0 ? (formatBytes(data.dataSizeBytes) + (data.dataSizeCapped ? "+" : "")) : "0 B");
               dLbl.setTextColor_(pal.secondaryText);
             });
           }
@@ -1250,8 +1348,14 @@
         }
       });
       data.dataSizeBytes = 0;
+      data.dataSizeCapped = false;
+      data.cacheBytes = 0;
+      data.cacheCapped = false;
       dLbl.setText_("0 B");
       dLbl.setTextColor_(pal.secondaryText);
+      if (cacheActionItem && cacheActionItem.detailLbl) {
+        safe(function () { cacheActionItem.detailLbl.setText_("0 B"); });
+      }
       showToast("App data cleared (" + n + " items)");
     });
 
