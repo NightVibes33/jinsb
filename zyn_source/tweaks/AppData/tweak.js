@@ -1,24 +1,18 @@
-// AppData — Real iOS AppData tweak ported to jinsb (iOS 27.0.1)
-// Long-press any app icon -> "AppData" to view version, disk usage, bundle ID,
-// clear badges, clear caches, open App Store page, and copy/open containers.
+// AppData — Exact port of Fouad Raheb's real iOS AppData tweak for jinsb (iOS 27.0.1)
+// Long-press any app icon -> "AppData" to open the full blurred bottom sheet:
+// Header (58x58 icon, name, bundle ID, version — disk usage, App Store button),
+// MANAGE (5-button action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.0.1";
+  var VER = "1.0.2";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
-  var TAG_CLOSE = 773100;
-  var TAG_COPY_BID = 773101;
-  var TAG_CLEAR_BADGE = 773102;
-  var TAG_CLEAR_CACHE = 773103;
-  var TAG_APPSTORE = 773104;
-  var TAG_COPY_ALL = 773105;
-  var TAG_BUNDLE_PATH = 773106;
-  var TAG_DATA_PATH = 773107;
-  var TAG_GROUPS_PATH = 773108;
+  var TAG_MAX = 773999;
 
   var enabled = true;
   var activeOverlay = null;
-  var activeState = null;
+  var activeHandlers = {};
+  var nextTag = TAG_BASE;
 
   function safe(fn, fb) {
     try {
@@ -47,13 +41,28 @@
     return safe(function () { return Number(v.doubleValue()) || 0; }, 0);
   }
 
+  function nsArrayToJs(arr, maxItems) {
+    var out = [];
+    if (!arr) return out;
+    var cap = maxItems || 100;
+    safe(function () {
+      var c = numVal(arr.count());
+      if (c > cap) c = cap;
+      for (var i = 0; i < c; i++) {
+        var s = strVal(arr.objectAtIndex_(i));
+        if (s) out.push(s);
+      }
+    });
+    return out;
+  }
+
   function formatBytes(b) {
     if (!b || b <= 0) return "0 B";
     var units = ["B", "KB", "MB", "GB"];
     var u = 0;
     var n = b;
-    while (n >= 1024 && u < units.length - 1) {
-      n /= 1024;
+    while (n >= 1000 && u < units.length - 1) {
+      n /= 1000;
       u++;
     }
     return (u === 0 ? Math.round(n) : n.toFixed(n >= 100 ? 0 : 1)) + " " + units[u];
@@ -89,8 +98,8 @@
     }, false);
   }
 
-  function color(r, g, b, a) {
-    return cls("UIColor").colorWithRed_green_blue_alpha_(r / 255, g / 255, b / 255, a === undefined ? 1 : a);
+  function rgba(r, g, b, a) {
+    return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a === undefined ? 1 : a);
   }
 
   function font(size, weight) {
@@ -98,510 +107,871 @@
     if (weight === "bold") return UF.boldSystemFontOfSize_(size);
     if (weight === "semi") return safe(function () { return UF.systemFontOfSize_weight_(size, 0.23); }, UF.boldSystemFontOfSize_(size));
     if (weight === "med") return safe(function () { return UF.systemFontOfSize_weight_(size, 0.12); }, UF.systemFontOfSize_(size));
-    if (weight === "mono") return safe(function () { return UF.monospacedSystemFontOfSize_weight_(size, 0.0); }, UF.systemFontOfSize_(size));
     return UF.systemFontOfSize_(size);
   }
 
-  // ---- App info extraction (matches MilkyWay's verified iOS 27.0.1 selectors first) ----
+  function symImage(names, ptSize) {
+    var UIImage = cls("UIImage");
+    if (!UIImage) return null;
+    var cfg = null;
+    if (ptSize && cls("UIImageSymbolConfiguration")) {
+      cfg = safe(function () {
+        return cls("UIImageSymbolConfiguration").configurationWithPointSize_weight_(ptSize, 4);
+      }, null);
+    }
+    for (var i = 0; i < names.length; i++) {
+      var img = safe(function () {
+        if (cfg && hasSel(UIImage, "systemImageNamed:withConfiguration:")) {
+          return UIImage.systemImageNamed_withConfiguration_(names[i], cfg);
+        }
+        return UIImage.systemImageNamed_(names[i]);
+      }, null);
+      if (img) {
+        return safe(function () { return img.imageWithRenderingMode_(2); }, img);
+      }
+    }
+    return null;
+  }
+
+  function regTap(ctrl, fn) {
+    var t = nextTag++;
+    if (nextTag >= TAG_MAX) nextTag = TAG_BASE + 1;
+    activeHandlers[t] = fn;
+    ctrl.setTag_(t);
+    ctrl.addTarget_action_forControlEvents_(ctrl, "layoutIfNeeded", 64);
+    return t;
+  }
+
+  // ---- Exact ADAppearance Palette ----
+  function getPalette() {
+    var themePref = strVal(pref("theme", "Dark"));
+    var isDark = themePref !== "Light";
+    if (isDark) {
+      return {
+        isDark: true,
+        blurStyle: 2, // UIBlurEffectStyleDark
+        sheetFallbackBg: rgba(0.11, 0.11, 0.12, 0.94),
+        primaryText: rgba(1, 1, 1, 1),
+        secondaryText: rgba(0.922, 0.922, 0.961, 0.6),
+        actionIconTint: rgba(0.557, 0.557, 0.577, 1),
+        headerText: rgba(0.557, 0.557, 0.577, 1),
+        separator: rgba(0.329, 0.329, 0.345, 0.6),
+        chevron: rgba(0.922, 0.922, 0.961, 0.3),
+        tintBlue: rgba(0.04, 0.52, 1.0, 1),
+        dangerRed: rgba(1.0, 0.27, 0.23, 1),
+        toastBg: rgba(0.18, 0.18, 0.2, 0.96)
+      };
+    }
+    return {
+      isDark: false,
+      blurStyle: 12, // UIBlurEffectStyleSystemThinMaterialLight
+      sheetFallbackBg: rgba(0.96, 0.96, 0.97, 0.95),
+      primaryText: rgba(0, 0, 0, 1),
+      secondaryText: rgba(0.235, 0.235, 0.263, 0.75),
+      actionIconTint: rgba(0.235, 0.235, 0.263, 0.70),
+      headerText: rgba(0.39, 0.39, 0.39, 1),
+      separator: rgba(0.329, 0.329, 0.345, 0.45),
+      chevron: rgba(0.235, 0.235, 0.263, 0.3),
+      tintBlue: rgba(0.0, 0.48, 1.0, 1),
+      dangerRed: rgba(0.9, 0.2, 0.18, 1),
+      toastBg: rgba(0.12, 0.12, 0.14, 0.94)
+    };
+  }
+
+  // ---- AppData Extraction (mirrors ADAppData.m) ----
   function getBundleID(iconView) {
     if (!iconView) return null;
     if (hasSel(iconView, "isFolderIcon") && safe(function () { return iconView.isFolderIcon(); }, false)) return null;
     var bid = null;
     if (hasSel(iconView, "applicationBundleIdentifier")) {
-      bid = safe(function () { return iconView.applicationBundleIdentifier(); }, null);
+      bid = safe(function () { return strVal(iconView.applicationBundleIdentifier()); }, "");
     }
     if (!bid && hasSel(iconView, "applicationBundleIdentifierForShortcuts")) {
-      bid = safe(function () { return iconView.applicationBundleIdentifierForShortcuts(); }, null);
+      bid = safe(function () { return strVal(iconView.applicationBundleIdentifierForShortcuts()); }, "");
     }
-    if (!bid) {
-      var icon = safe(function () { return iconView.icon(); }, null);
-      if (icon) {
-        if (hasSel(icon, "applicationBundleID")) bid = safe(function () { return icon.applicationBundleID(); }, null);
-        if (!bid && hasSel(icon, "application")) {
-          var app = safe(function () { return icon.application(); }, null);
-          if (app && hasSel(app, "bundleIdentifier")) bid = safe(function () { return app.bundleIdentifier(); }, null);
-        }
-        if (!bid && hasSel(icon, "leafIdentifier")) {
-          var lid = safe(function () { return icon.leafIdentifier(); }, null);
-          if (lid && typeof lid === "string" && lid.indexOf(".") !== -1) bid = lid;
-        }
+    if (!bid && hasSel(iconView, "icon")) {
+      var ic = safe(function () { return iconView.icon(); }, null);
+      if (ic && hasSel(ic, "applicationBundleID")) {
+        bid = safe(function () { return strVal(ic.applicationBundleID()); }, "");
+      }
+      if (!bid && ic && hasSel(ic, "leafIdentifier")) {
+        bid = safe(function () { return strVal(ic.leafIdentifier()); }, "");
       }
     }
-    return bid ? strVal(bid) : null;
+    if (!bid || bid === "(null)" || bid.indexOf(".") === -1) return null;
+    return bid;
   }
 
-  function calcDirSize(path, maxFiles) {
-    if (!path) return { bytes: 0, count: 0, readable: false };
+  function getSBApplication(bid) {
+    return safe(function () {
+      var ctrl = cls("SBApplicationController").sharedInstance();
+      if (ctrl && hasSel(ctrl, "applicationWithBundleIdentifier:")) {
+        return ctrl.applicationWithBundleIdentifier_(bid);
+      }
+      return null;
+    }, null);
+  }
+
+  function getIconImage(iconView) {
+    if (!iconView) return null;
+    var img = safe(function () {
+      if (hasSel(iconView, "iconImageView")) {
+        var iv = iconView.iconImageView();
+        if (iv && hasSel(iv, "contentsImage")) {
+          var ci = iv.contentsImage();
+          if (ci) return ci;
+        }
+        if (iv && hasSel(iv, "image")) {
+          var im = iv.image();
+          if (im) return im;
+        }
+      }
+      return null;
+    }, null);
+    if (img) return img;
+    return safe(function () {
+      if (hasSel(iconView, "iconImageSnapshot")) return iconView.iconImageSnapshot();
+      return null;
+    }, null);
+  }
+
+  function getBadgeCount(sbApp) {
+    if (!sbApp) return 0;
+    return safe(function () {
+      if (hasSel(sbApp, "badgeValue")) return numVal(sbApp.badgeValue());
+      if (hasSel(sbApp, "badgeNumberOrString")) return numVal(sbApp.badgeNumberOrString());
+      return 0;
+    }, 0);
+  }
+
+  function setBadgeCount(sbApp, val) {
+    if (!sbApp) return false;
+    return safe(function () {
+      var n = cls("NSNumber").numberWithInteger_(val);
+      if (hasSel(sbApp, "setBadgeValue:")) {
+        sbApp.setBadgeValue_(val === 0 ? null : n);
+        return true;
+      }
+      if (hasSel(sbApp, "setBadgeNumberOrString:")) {
+        sbApp.setBadgeNumberOrString_(val === 0 ? null : n);
+        return true;
+      }
+      return false;
+    }, false);
+  }
+
+  function dirSizeBytes(path) {
+    if (!path) return 0;
     return safe(function () {
       var fm = cls("NSFileManager").defaultManager();
-      if (!fm) return { bytes: 0, count: 0, readable: false };
-      var items = fm.subpathsAtPath_(path);
-      if (!items) return { bytes: 0, count: 0, readable: false };
-      var n = Array.isArray(items) ? items.length : numVal(items.count());
-      var limit = Math.min(n, maxFiles || 400);
+      if (!fm.fileExistsAtPath_(path)) return 0;
+      var subpaths = fm.subpathsAtPath_(path);
+      if (!subpaths) return 0;
+      var count = numVal(subpaths.count());
+      if (count > 2500) count = 2500;
       var total = 0;
-      for (var i = 0; i < limit; i++) {
-        var rel = Array.isArray(items) ? items[i] : items.objectAtIndex_(i);
-        var full = path + "/" + strVal(rel);
+      for (var i = 0; i < count; i++) {
+        var rel = strVal(subpaths.objectAtIndex_(i));
+        if (!rel) continue;
+        var full = path + "/" + rel;
         var attrs = fm.attributesOfItemAtPath_error_(full, null);
         if (attrs) {
-          var sz = Array.isArray(attrs) ? 0 : (attrs.NSFileSize !== undefined ? attrs.NSFileSize : safe(function () { return numVal(attrs.objectForKey_("NSFileSize")); }, 0));
-          total += numVal(sz);
+          var fsize = attrs.objectForKey_("NSFileSize");
+          if (fsize) total += numVal(fsize);
         }
       }
-      return { bytes: total, count: n, readable: true };
-    }, { bytes: 0, count: 0, readable: false });
+      return total;
+    }, 0);
   }
 
-  function clearDirContents(path) {
-    if (!path) return { removed: 0, failed: 0 };
-    return safe(function () {
+  function deleteContentsOfDir(path) {
+    if (!path) return 0;
+    var removed = 0;
+    safe(function () {
       var fm = cls("NSFileManager").defaultManager();
-      if (!fm) return { removed: 0, failed: 0 };
+      if (!fm.fileExistsAtPath_(path)) return;
       var items = fm.contentsOfDirectoryAtPath_error_(path, null);
-      if (!items) return { removed: 0, failed: 0 };
-      var n = Array.isArray(items) ? items.length : numVal(items.count());
-      var removed = 0;
-      var failed = 0;
-      for (var i = 0; i < n; i++) {
-        var name = Array.isArray(items) ? items[i] : items.objectAtIndex_(i);
-        var full = path + "/" + strVal(name);
-        var ok = fm.removeItemAtPath_error_(full, null);
-        if (ok) removed++;
-        else failed++;
+      if (!items) return;
+      var count = numVal(items.count());
+      for (var i = 0; i < count; i++) {
+        var name = strVal(items.objectAtIndex_(i));
+        if (!name || name === "." || name === "..") continue;
+        if (fm.removeItemAtPath_error_(path + "/" + name, null)) removed++;
       }
-      return { removed: removed, failed: failed };
-    }, { removed: 0, failed: 0 });
+    });
+    return removed;
   }
 
-  function collectAppInfo(iconView, bid) {
-    var icon = safe(function () { return iconView ? iconView.icon() : null; }, null);
-    var app = null;
-    if (icon && hasSel(icon, "application")) app = safe(function () { return icon.application(); }, null);
-    if (!app) {
-      app = safe(function () {
-        var ctrl = cls("SBApplicationController").sharedInstance();
-        return ctrl ? ctrl.applicationWithBundleIdentifier_(bid) : null;
-      }, null);
-    }
-
+  function gatherAppData(iconView, bid) {
+    var sbApp = getSBApplication(bid);
     var proxy = safe(function () {
       var P = cls("LSApplicationProxy");
       return P ? P.applicationProxyForIdentifier_(bid) : null;
     }, null);
 
-    var name = "";
-    if (app && hasSel(app, "displayName")) name = strVal(safe(function () { return app.displayName(); }, ""));
-    if (!name && icon && hasSel(icon, "displayName")) name = strVal(safe(function () { return icon.displayName(); }, ""));
-    if (!name && proxy && hasSel(proxy, "localizedName")) name = strVal(safe(function () { return proxy.localizedName(); }, ""));
+    var name = safe(function () {
+      if (sbApp && hasSel(sbApp, "displayName")) return strVal(sbApp.displayName());
+      return "";
+    }, "");
+    if (!name && proxy) {
+      name = safe(function () {
+        if (hasSel(proxy, "localizedName")) return strVal(proxy.localizedName());
+        return "";
+      }, "");
+    }
     if (!name) name = bid;
 
-    var shortVer = proxy && hasSel(proxy, "shortVersionString") ? strVal(safe(function () { return proxy.shortVersionString(); }, "")) : "";
-    var buildVer = proxy && hasSel(proxy, "bundleVersion") ? strVal(safe(function () { return proxy.bundleVersion(); }, "")) : "";
-    var staticBytes = proxy && hasSel(proxy, "staticDiskUsage") ? numVal(safe(function () { return proxy.staticDiskUsage(); }, 0)) : 0;
-    var dynamicBytes = proxy && hasSel(proxy, "dynamicDiskUsage") ? numVal(safe(function () { return proxy.dynamicDiskUsage(); }, 0)) : 0;
-    var itemID = proxy && hasSel(proxy, "itemID") ? numVal(safe(function () { return proxy.itemID(); }, 0)) : 0;
-
-    var bundlePath = "";
-    if (proxy && hasSel(proxy, "bundleURL")) {
-      var bu = safe(function () { return proxy.bundleURL(); }, null);
-      if (bu && hasSel(bu, "path")) bundlePath = strVal(safe(function () { return bu.path(); }, ""));
-    }
-    var dataPath = "";
-    if (proxy && hasSel(proxy, "dataContainerURL")) {
-      var du = safe(function () { return proxy.dataContainerURL(); }, null);
-      if (du && hasSel(du, "path")) dataPath = strVal(safe(function () { return du.path(); }, ""));
+    var version = "N/A";
+    var internalVersion = "";
+    if (proxy) {
+      var sv = safe(function () { return hasSel(proxy, "shortVersionString") ? strVal(proxy.shortVersionString()) : ""; }, "");
+      var bv = safe(function () { return hasSel(proxy, "bundleVersion") ? strVal(proxy.bundleVersion()) : ""; }, "");
+      if (sv) version = sv;
+      else if (bv) version = bv;
+      internalVersion = bv;
     }
 
-    var groupPaths = [];
-    if (proxy && hasSel(proxy, "groupContainerURLs")) {
-      var gd = safe(function () { return proxy.groupContainerURLs(); }, null);
-      if (gd) {
-        safe(function () {
-          if (hasSel(gd, "allKeys")) {
-            var keys = gd.allKeys();
-            var kn = Array.isArray(keys) ? keys.length : numVal(keys.count());
-            for (var i = 0; i < kn; i++) {
-              var k = Array.isArray(keys) ? keys[i] : keys.objectAtIndex_(i);
-              var u = gd.objectForKey_(k);
-              var p = u && hasSel(u, "path") ? strVal(u.path()) : strVal(u);
-              if (p) groupPaths.push({ id: strVal(k), path: p });
-            }
-          } else if (typeof gd === "object") {
-            var ks = Object.keys(gd);
-            for (var j = 0; j < ks.length; j++) {
-              var val = gd[ks[j]];
-              var vp = val && hasSel(val, "path") ? strVal(val.path()) : strVal(val);
-              if (vp) groupPaths.push({ id: ks[j], path: vp });
+    var bundlePath = safe(function () {
+      if (!proxy) return "";
+      var u = hasSel(proxy, "bundleURL") ? proxy.bundleURL() : null;
+      if (!u && hasSel(proxy, "bundleContainerURL")) u = proxy.bundleContainerURL();
+      return u ? strVal(u.path()) : "";
+    }, "");
+
+    var dataPath = safe(function () {
+      if (!proxy || !hasSel(proxy, "dataContainerURL")) return "";
+      var u = proxy.dataContainerURL();
+      return u ? strVal(u.path()) : "";
+    }, "");
+
+    var appGroups = [];
+    safe(function () {
+      if (!proxy || !hasSel(proxy, "groupContainerURLs")) return;
+      var dict = proxy.groupContainerURLs();
+      if (!dict) return;
+      var keys = dict.allKeys();
+      if (!keys) return;
+      var count = numVal(keys.count());
+      for (var i = 0; i < count; i++) {
+        var k = strVal(keys.objectAtIndex_(i));
+        var u = dict.objectForKey_(k);
+        var p = u ? strVal(u.path()) : "";
+        if (k && p) appGroups.push({ id: k, path: p });
+      }
+      appGroups.sort(function (a, b) {
+        return a.id.toLowerCase() < b.id.toLowerCase() ? -1 : 1;
+      });
+    });
+
+    var staticBytes = safe(function () {
+      return (proxy && hasSel(proxy, "staticDiskUsage")) ? numVal(proxy.staticDiskUsage()) : 0;
+    }, 0);
+    var dynamicBytes = safe(function () {
+      return (proxy && hasSel(proxy, "dynamicDiskUsage")) ? numVal(proxy.dynamicDiskUsage()) : 0;
+    }, 0);
+
+    var appStoreVendable = safe(function () {
+      return (proxy && hasSel(proxy, "isAppStoreVendable")) ? !!proxy.isAppStoreVendable() : false;
+    }, false);
+    var itemID = safe(function () {
+      return (proxy && hasSel(proxy, "itemID")) ? numVal(proxy.itemID()) : 0;
+    }, 0);
+
+    var isSystemApp = !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
+
+    // Cache size & data size
+    var cacheBytes = 0;
+    if (dataPath) {
+      cacheBytes = dirSizeBytes(dataPath + "/Library/Caches") + dirSizeBytes(dataPath + "/tmp");
+    }
+    var dataSizeBytes = dynamicBytes;
+    if (!dataSizeBytes && dataPath) {
+      dataSizeBytes = dirSizeBytes(dataPath + "/Library") + dirSizeBytes(dataPath + "/Documents") + dirSizeBytes(dataPath + "/tmp");
+    }
+
+    // More Info (Info.plist + entitlements, mirrors ADAppData.m loadMoreInfo)
+    var minimumOSVersion = "";
+    var platformVersion = "";
+    var urlSchemes = [];
+    var queriesSchemes = [];
+    var activityTypes = [];
+    var backgroundModes = [];
+    var entitlements = [];
+
+    safe(function () {
+      if (proxy && hasSel(proxy, "entitlements")) {
+        var ent = proxy.entitlements();
+        if (ent && hasSel(ent, "allKeys")) {
+          entitlements = nsArrayToJs(ent.allKeys(), 80);
+          entitlements.sort();
+        }
+      }
+    });
+
+    if (bundlePath) {
+      safe(function () {
+        var plist = cls("NSDictionary").dictionaryWithContentsOfFile_(bundlePath + "/Info.plist");
+        if (!plist) return;
+        var minOS = plist.objectForKey_("MinimumOSVersion");
+        if (minOS) minimumOSVersion = strVal(minOS);
+        var iv = plist.objectForKey_("CFBundleVersion");
+        if (iv) internalVersion = strVal(iv);
+        var pv = plist.objectForKey_("DTPlatformVersion");
+        if (pv) platformVersion = strVal(pv);
+        if (!platformVersion) {
+          var pb = plist.objectForKey_("DTPlatformBuild");
+          if (pb) platformVersion = strVal(pb);
+        }
+        var urlTypes = plist.objectForKey_("CFBundleURLTypes");
+        if (urlTypes && hasSel(urlTypes, "count")) {
+          var tc = numVal(urlTypes.count());
+          for (var ti = 0; ti < tc; ti++) {
+            var ut = urlTypes.objectAtIndex_(ti);
+            if (ut && hasSel(ut, "objectForKey_")) {
+              var sc = ut.objectForKey_("CFBundleURLSchemes");
+              var arr = nsArrayToJs(sc, 40);
+              for (var si = 0; si < arr.length; si++) urlSchemes.push(arr[si]);
             }
           }
-        }, null);
-      }
-    }
-
-    var badgeText = "";
-    if (app && hasSel(app, "badgeValue")) {
-      var bv = safe(function () { return app.badgeValue(); }, null);
-      if (bv !== null && bv !== undefined && strVal(bv) !== "" && strVal(bv) !== "0") badgeText = strVal(bv);
-    }
-    if (!badgeText && icon && hasSel(icon, "badgeNumberOrString")) {
-      var bn = safe(function () { return icon.badgeNumberOrString(); }, null);
-      if (bn !== null && bn !== undefined && strVal(bn) !== "" && strVal(bn) !== "0") badgeText = strVal(bn);
-    }
-
-    var cacheBytes = 0;
-    var cacheReadable = false;
-    if (dataPath) {
-      var c1 = calcDirSize(dataPath + "/Library/Caches", 300);
-      var c2 = calcDirSize(dataPath + "/tmp", 150);
-      cacheBytes = c1.bytes + c2.bytes;
-      cacheReadable = c1.readable || c2.readable;
-    }
-
-    var iconImg = null;
-    if (icon && hasSel(icon, "generateIconImageWithInfo:")) {
-      iconImg = safe(function () {
-        return icon.generateIconImageWithInfo_([60, 60, device.scale || 3, 13.5]);
-      }, null);
+        }
+        queriesSchemes = nsArrayToJs(plist.objectForKey_("LSApplicationQueriesSchemes"), 60);
+        activityTypes = nsArrayToJs(plist.objectForKey_("NSUserActivityTypes"), 40);
+        backgroundModes = nsArrayToJs(plist.objectForKey_("UIBackgroundModes"), 30);
+      });
     }
 
     return {
       bid: bid,
       name: name,
-      shortVer: shortVer,
-      buildVer: buildVer,
+      version: version,
+      internalVersion: internalVersion || "N/A",
+      minimumOSVersion: minimumOSVersion || "N/A",
+      platformVersion: platformVersion || "N/A",
+      bundlePath: bundlePath,
+      dataPath: dataPath,
+      appGroups: appGroups,
       staticBytes: staticBytes,
       dynamicBytes: dynamicBytes,
       cacheBytes: cacheBytes,
-      cacheReadable: cacheReadable,
+      dataSizeBytes: dataSizeBytes,
+      badgeCount: getBadgeCount(sbApp),
+      hasAppStoreApp: itemID > 0,
       itemID: itemID,
-      bundlePath: bundlePath,
-      dataPath: dataPath,
-      groupPaths: groupPaths,
-      badgeText: badgeText,
-      iconImg: iconImg,
-      icon: icon,
-      app: app,
-      iconView: iconView
+      appStoreVendable: appStoreVendable,
+      isSystemApp: isSystemApp,
+      iconImage: getIconImage(iconView),
+      sbApp: sbApp,
+      urlSchemes: urlSchemes,
+      queriesSchemes: queriesSchemes,
+      activityTypes: activityTypes,
+      backgroundModes: backgroundModes,
+      entitlements: entitlements
     };
   }
 
-  // ---- UI helpers ----
-  function makeLabel(frame, text, fnt, textColor, align, lines) {
+  // ---- UI Builders (exact Fouad Raheb AppData layout) ----
+  function dismissSheet() {
+    if (activeOverlay) {
+      safe(function () { activeOverlay.removeFromSuperview(); });
+      activeOverlay = null;
+    }
+    activeHandlers = {};
+  }
+
+  function makeLabel(frame, text, fnt, col, align, lines, lineBreak) {
     var lbl = cls("UILabel").alloc().initWithFrame_(frame);
     lbl.setText_(text || "");
     lbl.setFont_(fnt);
-    lbl.setTextColor_(textColor);
-    if (align !== undefined) lbl.setTextAlignment_(align);
-    if (lines !== undefined) lbl.setNumberOfLines_(lines);
-    lbl.setLineBreakMode_(4);
+    lbl.setTextColor_(col);
+    lbl.setTextAlignment_(align || 0);
+    lbl.setNumberOfLines_(lines === undefined ? 1 : lines);
+    if (lineBreak !== undefined) lbl.setLineBreakMode_(lineBreak);
     return lbl;
   }
 
-  function makeButton(frame, tag, bgColor, radius) {
-    var btn = cls("UIButton").buttonWithType_(0);
-    btn.setFrame_(frame);
-    btn.setTag_(tag);
-    if (bgColor) btn.setBackgroundColor_(bgColor);
-    if (radius) {
-      var ly = btn.layer();
-      ly.setCornerRadius_(radius);
-      ly.setMasksToBounds_(true);
-    }
-    btn.addTarget_action_forControlEvents_(btn, "layoutIfNeeded", 64);
-    return btn;
+  function makeSeparator(x, y, w, pal) {
+    var v = cls("UIView").alloc().initWithFrame_([x, y, w, 0.5]);
+    v.setBackgroundColor_(pal.separator);
+    return v;
   }
 
-  function dismissSheet() {
-    if (activeOverlay) {
-      safe(function () { activeOverlay.removeFromSuperview(); }, null);
-      activeOverlay = null;
+  function makeChevron(x, y, pal) {
+    var img = symImage(["chevron.right"], 13);
+    if (img) {
+      var iv = cls("UIImageView").alloc().initWithFrame_([x, y, 10, 14]);
+      iv.setImage_(img);
+      iv.setTintColor_(pal.chevron);
+      iv.setContentMode_(1); // ScaleAspectFit
+      return iv;
     }
-    activeState = null;
-  }
-
-  function showToast(msg) {
-    if (!activeState || !activeState.toastLabel) return;
-    safe(function () {
-      activeState.toastLabel.setText_(msg);
-      activeState.toastLabel.setAlpha_(1.0);
-    }, null);
-    after(1.6, function () {
-      if (!activeState || !activeState.toastLabel) return;
-      safe(function () { activeState.toastLabel.setAlpha_(0.0); }, null);
-    });
+    return makeLabel([x - 4, y - 3, 16, 20], "›", font(19, "reg"), pal.chevron, 2, 1);
   }
 
   function presentAppDataSheet(iconView, bid) {
-    try {
-      dismissSheet();
+    dismissSheet();
 
-      var info = collectAppInfo(iconView, bid);
-      var host = safe(function () { return iconView ? iconView.window() : null; }, null);
-      if (!host) {
-        host = safe(function () {
-          var ic = cls("SBIconController").sharedInstance();
-          return ic ? ic.view() : null;
-        }, null);
-      }
-      if (!host) {
-        log("[AppData] no host window for " + bid);
-        return;
-      }
+    var data = gatherAppData(iconView, bid);
+    var pal = getPalette();
 
-      var isLight = pref("theme") === "Light";
-      var W = device.width || 393;
-      var H = device.height || 852;
-      var pad = 16;
-      var cardW = W - pad * 2;
-      var cardH = 448;
-      var cardY = H - cardH - 26;
-
-      var textPrimary = isLight ? color(17, 24, 39, 1) : color(248, 250, 252, 1);
-      var textSecondary = isLight ? color(75, 85, 99, 1) : color(156, 163, 175, 1);
-      var tileBg = isLight ? color(0, 0, 0, 0.06) : color(255, 255, 255, 0.09);
-      var rowBg = isLight ? color(0, 0, 0, 0.05) : color(255, 255, 255, 0.07);
-      var accent = color(56, 189, 248, 1);
-      var danger = color(248, 113, 113, 1);
-
-      var overlay = cls("UIView").alloc().initWithFrame_([0, 0, W, H]);
-      overlay.setBackgroundColor_(color(0, 0, 0, 0.42));
-      whenGone(overlay, "setHidden:", 1);
-
-      var backdrop = makeButton([0, 0, W, H], TAG_CLOSE, color(0, 0, 0, 0), 0);
-      overlay.addSubview_(backdrop);
-
-      var card = cls("UIView").alloc().initWithFrame_([pad, cardY, cardW, cardH]);
-      card.setBackgroundColor_(isLight ? color(245, 247, 252, 0.94) : color(22, 26, 36, 0.94));
-      var cardLayer = card.layer();
-      cardLayer.setCornerRadius_(28);
-      cardLayer.setMasksToBounds_(true);
-      safe(function () {
-        cardLayer.setBorderWidth_(1);
-        cardLayer.setBorderColor_(isLight ? color(0, 0, 0, 0.08).CGColor() : color(255, 255, 255, 0.12).CGColor());
-      }, null);
-
-      safe(function () {
-        var blur = cls("UIBlurEffect").effectWithStyle_(isLight ? 1 : 2);
-        var vev = cls("UIVisualEffectView").alloc().initWithEffect_(blur);
-        vev.setFrame_([0, 0, cardW, cardH]);
-        card.addSubview_(vev);
-      }, null);
-
-      var grabber = cls("UIView").alloc().initWithFrame_([(cardW - 38) / 2, 9, 38, 4]);
-      grabber.setBackgroundColor_(isLight ? color(0, 0, 0, 0.22) : color(255, 255, 255, 0.28));
-      grabber.layer().setCornerRadius_(2);
-      card.addSubview_(grabber);
-
-      var closeBtn = makeButton([cardW - 44, 14, 30, 30], TAG_CLOSE, tileBg, 15);
-      var closeLbl = makeLabel([0, 0, 30, 30], "✕", font(13, "bold"), textSecondary, 1, 1);
-      closeLbl.setUserInteractionEnabled_(false);
-      closeBtn.addSubview_(closeLbl);
-      card.addSubview_(closeBtn);
-
-      var hx = 18;
-      var hy = 26;
-      if (info.iconImg) {
-        var iv = cls("UIImageView").alloc().initWithFrame_([hx, hy, 56, 56]);
-        iv.setImage_(info.iconImg);
-        iv.layer().setCornerRadius_(13);
-        iv.layer().setMasksToBounds_(true);
-        card.addSubview_(iv);
-      } else {
-        var ph = cls("UIView").alloc().initWithFrame_([hx, hy, 56, 56]);
-        ph.setBackgroundColor_(accent);
-        ph.layer().setCornerRadius_(13);
-        var phLbl = makeLabel([0, 0, 56, 56], (info.name || "A").charAt(0).toUpperCase(), font(24, "bold"), color(255, 255, 255, 1), 1, 1);
-        ph.addSubview_(phLbl);
-        card.addSubview_(ph);
-      }
-
-      var tx = hx + 68;
-      var tw = cardW - tx - 50;
-      card.addSubview_(makeLabel([tx, hy + 2, tw, 24], info.name, font(19, "bold"), textPrimary, 0, 1));
-
-      var verStr = info.shortVer ? ("v" + info.shortVer + (info.buildVer ? " (" + info.buildVer + ")" : "")) : (info.buildVer ? "Build " + info.buildVer : "iOS App");
-      var sizeStr = info.staticBytes > 0 ? ("  •  " + formatBytes(info.staticBytes)) : "";
-      card.addSubview_(makeLabel([tx, hy + 26, tw, 18], verStr + sizeStr, font(12.5, "med"), textSecondary, 0, 1));
-
-      var bidBtn = makeButton([hx, hy + 66, cardW - hx * 2, 34], TAG_COPY_BID, rowBg, 10);
-      var bidLbl = makeLabel([10, 0, cardW - hx * 2 - 64, 34], info.bid, font(12, "mono"), textPrimary, 0, 1);
-      bidLbl.setUserInteractionEnabled_(false);
-      var bidCopyLbl = makeLabel([cardW - hx * 2 - 54, 0, 44, 34], "Copy", font(11.5, "semi"), accent, 2, 1);
-      bidCopyLbl.setUserInteractionEnabled_(false);
-      bidBtn.addSubview_(bidLbl);
-      bidBtn.addSubview_(bidCopyLbl);
-      card.addSubview_(bidBtn);
-
-      var ay = hy + 112;
-      var gap = 8;
-      var tileW = (cardW - hx * 2 - gap * 3) / 4;
-      var tileH = 66;
-
-      function addActionTile(idx, tag, title, subtitle, tint) {
-        var x = hx + idx * (tileW + gap);
-        var b = makeButton([x, ay, tileW, tileH], tag, tileBg, 14);
-        var t = makeLabel([4, 10, tileW - 8, 22], title, font(12, "semi"), tint || textPrimary, 1, 1);
-        t.setUserInteractionEnabled_(false);
-        var s = makeLabel([4, 34, tileW - 8, 20], subtitle, font(11, "med"), textSecondary, 1, 1);
-        s.setUserInteractionEnabled_(false);
-        b.addSubview_(t);
-        b.addSubview_(s);
-        card.addSubview_(b);
-        return { btn: b, title: t, sub: s };
-      }
-
-      var badgeSub = info.badgeText ? ("Badge: " + info.badgeText) : "No Badge";
-      var cacheSub = info.cacheReadable ? formatBytes(info.cacheBytes) : (info.dynamicBytes > 0 ? formatBytes(info.dynamicBytes) : "Caches");
-      var storeSub = info.itemID > 0 ? "Open" : "System";
-
-      var badgeTile = addActionTile(0, TAG_CLEAR_BADGE, "Clear Badge", badgeSub, info.badgeText ? accent : textPrimary);
-      var cacheTile = addActionTile(1, TAG_CLEAR_CACHE, "Clear Cache", cacheSub, danger);
-      addActionTile(2, TAG_APPSTORE, "App Store", storeSub, info.itemID > 0 ? accent : textSecondary);
-      addActionTile(3, TAG_COPY_ALL, "Copy Info", "All Data", accent);
-
-      var sy = ay + tileH + 14;
-      var storageText = "STORAGE  •  App " + formatBytes(info.staticBytes) + "   Data " + formatBytes(info.dynamicBytes);
-      card.addSubview_(makeLabel([hx + 2, sy, cardW - hx * 2, 16], storageText, font(11, "semi"), textSecondary, 0, 1));
-
-      var ry = sy + 22;
-      var rowH = 44;
-      var rowGap = 8;
-      var filzaOn = !!pref("filza");
-      var actionHint = filzaOn ? "Filza" : "Copy";
-
-      function addContainerRow(index, tag, label, valueText) {
-        var y = ry + index * (rowH + rowGap);
-        var b = makeButton([hx, y, cardW - hx * 2, rowH], tag, rowBg, 12);
-        var l1 = makeLabel([12, 5, cardW - hx * 2 - 66, 16], label, font(12.5, "semi"), textPrimary, 0, 1);
-        l1.setUserInteractionEnabled_(false);
-        var l2 = makeLabel([12, 22, cardW - hx * 2 - 66, 16], valueText || "Unavailable", font(11, "mono"), textSecondary, 0, 1);
-        l2.setUserInteractionEnabled_(false);
-        var r = makeLabel([cardW - hx * 2 - 54, 0, 44, rowH], valueText ? actionHint : "—", font(11.5, "semi"), valueText ? accent : textSecondary, 2, 1);
-        r.setUserInteractionEnabled_(false);
-        b.addSubview_(l1);
-        b.addSubview_(l2);
-        b.addSubview_(r);
-        card.addSubview_(b);
-      }
-
-      addContainerRow(0, TAG_BUNDLE_PATH, "Bundle Container", info.bundlePath);
-      addContainerRow(1, TAG_DATA_PATH, "Data Container", info.dataPath);
-      var groupSummary = info.groupPaths.length > 0
-        ? (info.groupPaths.length + " group" + (info.groupPaths.length === 1 ? "" : "s") + " — " + info.groupPaths[0].id)
-        : "";
-      addContainerRow(2, TAG_GROUPS_PATH, "App Groups", groupSummary);
-
-      var toastLabel = makeLabel([hx, cardH - 26, cardW - hx * 2, 20], "", font(12, "semi"), accent, 1, 1);
-      toastLabel.setAlpha_(0.0);
-      card.addSubview_(toastLabel);
-
-      overlay.addSubview_(card);
-      host.addSubview_(overlay);
-
-      activeOverlay = overlay;
-      activeState = {
-        info: info,
-        bidCopyLbl: bidCopyLbl,
-        badgeTile: badgeTile,
-        cacheTile: cacheTile,
-        toastLabel: toastLabel
-      };
-      log("[AppData] sheet opened for " + info.bid + " (" + info.name + ")");
-    } catch (e) {
-      log("[AppData] sheet error: " + String(e));
+    var host = safe(function () { return iconView ? iconView.window() : null; }, null);
+    if (!host) {
+      host = safe(function () { return cls("SBIconController").sharedInstance().view(); }, null);
     }
-  }
-
-  function handleActionTag(tag) {
-    if (tag === TAG_CLOSE) {
-      dismissSheet();
+    if (!host) {
+      log("[AppData] no host window/view for sheet");
       return;
     }
-    if (!activeState || !activeState.info) return;
-    var info = activeState.info;
-    var filzaOn = !!pref("filza");
 
-    if (tag === TAG_COPY_BID) {
-      copyText(info.bid);
-      safe(function () { activeState.bidCopyLbl.setText_("Copied"); }, null);
-      showToast("Copied Bundle ID: " + info.bid);
-    } else if (tag === TAG_CLEAR_BADGE) {
-      var cleared = false;
-      if (info.app) {
-        if (hasSel(info.app, "setBadgeValue:")) {
-          safe(function () { info.app.setBadgeValue_(null); cleared = true; }, null);
-        } else if (hasSel(info.app, "setBadgeNumberOrString:")) {
-          safe(function () { info.app.setBadgeNumberOrString_(null); cleared = true; }, null);
+    var bounds = safe(function () { return host.bounds(); }, [0, 0, 393, 852]);
+    var sw = bounds[2] || 393;
+    var sh = bounds[3] || 852;
+
+    var overlay = cls("UIView").alloc().initWithFrame_([0, 0, sw, sh]);
+    overlay.setBackgroundColor_(rgba(0, 0, 0, 0.42));
+    activeOverlay = overlay;
+    whenGone(overlay, "setHidden:", 1);
+
+    // Backdrop tap-to-dismiss button
+    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh]);
+    regTap(bgBtn, dismissSheet);
+    overlay.addSubview_(bgBtn);
+
+    // Full-width bottom-anchored sheet (ADDataViewController.m: cornerRadius 15, top corners only)
+    var sheetH = Math.min(Math.round(sh * 0.68), 580);
+    var sheetY = sh - sheetH;
+    var sheet = cls("UIView").alloc().initWithFrame_([0, sheetY, sw, sheetH]);
+    sheet.setBackgroundColor_(pal.sheetFallbackBg);
+    var sLayer = sheet.layer();
+    sLayer.setCornerRadius_(15);
+    safe(function () { sLayer.setMaskedCorners_(3); }); // top-left + top-right
+    sheet.setClipsToBounds_(true);
+    overlay.addSubview_(sheet);
+
+    // Blurred background (ADAppearance.m)
+    safe(function () {
+      var blur = cls("UIBlurEffect").effectWithStyle_(pal.blurStyle);
+      if (blur) {
+        var vev = cls("UIVisualEffectView").alloc().initWithEffect_(blur);
+        vev.setFrame_([0, 0, sw, sheetH]);
+        sheet.setBackgroundColor_(rgba(0, 0, 0, 0));
+        sheet.addSubview_(vev);
+      }
+    });
+
+    // Toast pill (for copy/action feedback)
+    var toastLbl = makeLabel([20, sheetH - 52, sw - 40, 32], "", font(13, "med"), rgba(1, 1, 1, 1), 1, 1);
+    toastLbl.setBackgroundColor_(pal.toastBg);
+    toastLbl.layer().setCornerRadius_(16);
+    toastLbl.setClipsToBounds_(true);
+    toastLbl.setHidden_(true);
+
+    var toastSeq = 0;
+    function showToast(msg) {
+      toastSeq++;
+      var mySeq = toastSeq;
+      toastLbl.setText_("  " + msg + "  ");
+      toastLbl.setHidden_(false);
+      after(1.6, function () {
+        if (toastSeq === mySeq && activeOverlay) {
+          safe(function () { toastLbl.setHidden_(true); });
         }
-      }
-      if (info.icon && hasSel(info.icon, "setBadge:")) {
-        safe(function () { info.icon.setBadge_(null); cleared = true; }, null);
-      }
-      safe(function () { activeState.badgeTile.sub.setText_("Cleared ✓"); }, null);
-      showToast(cleared ? "Badge cleared" : "No active badge");
-    } else if (tag === TAG_CLEAR_CACHE) {
-      if (!info.dataPath) {
-        showToast("No data container for this app");
-        return;
-      }
-      var r1 = clearDirContents(info.dataPath + "/Library/Caches");
-      var r2 = clearDirContents(info.dataPath + "/tmp");
-      var rem = r1.removed + r2.removed;
-      var fail = r1.failed + r2.failed;
-      if (rem > 0) {
-        safe(function () { activeState.cacheTile.sub.setText_("0 B ✓"); }, null);
-        showToast("Cleared " + rem + " cache item" + (rem === 1 ? "" : "s"));
-      } else if (fail > 0) {
-        safe(function () { activeState.cacheTile.sub.setText_("Protected"); }, null);
-        showToast("Caches protected by iOS sandbox");
-      } else {
-        safe(function () { activeState.cacheTile.sub.setText_("0 B ✓"); }, null);
-        showToast("Caches already empty");
-      }
-    } else if (tag === TAG_APPSTORE) {
-      if (info.itemID > 0) {
-        var url = "itms-apps://apps.apple.com/app/id" + Math.floor(info.itemID);
-        dismissSheet();
-        openURLString(url);
-      } else {
-        showToast("Not an App Store app");
-      }
-    } else if (tag === TAG_COPY_ALL) {
-      var lines = [
-        "App: " + info.name,
-        "Bundle ID: " + info.bid,
-        "Version: " + (info.shortVer || "?") + (info.buildVer ? " (" + info.buildVer + ")" : ""),
-        "App Size: " + formatBytes(info.staticBytes),
-        "Data Size: " + formatBytes(info.dynamicBytes)
-      ];
-      if (info.bundlePath) lines.push("Bundle: " + info.bundlePath);
-      if (info.dataPath) lines.push("Data: " + info.dataPath);
-      if (info.groupPaths.length > 0) {
-        lines.push("Groups (" + info.groupPaths.length + "): " + info.groupPaths.map(function (g) { return g.id + " -> " + g.path; }).join(", "));
-      }
-      copyText(lines.join("\n"));
-      showToast("Copied full AppData info");
-    } else if (tag === TAG_BUNDLE_PATH) {
-      if (!info.bundlePath) { showToast("Bundle path unavailable"); return; }
-      if (filzaOn) { dismissSheet(); openURLString("filza://view" + info.bundlePath); }
-      else { copyText(info.bundlePath); showToast("Copied Bundle Container path"); }
-    } else if (tag === TAG_DATA_PATH) {
-      if (!info.dataPath) { showToast("Data path unavailable"); return; }
-      if (filzaOn) { dismissSheet(); openURLString("filza://view" + info.dataPath); }
-      else { copyText(info.dataPath); showToast("Copied Data Container path"); }
-    } else if (tag === TAG_GROUPS_PATH) {
-      if (info.groupPaths.length === 0) { showToast("No App Groups"); return; }
-      if (filzaOn) { dismissSheet(); openURLString("filza://view" + info.groupPaths[0].path); }
-      else {
-        var gp = info.groupPaths.map(function (g) { return g.id + ": " + g.path; }).join("\n");
-        copyText(gp);
-        showToast("Copied " + info.groupPaths.length + " App Group path(s)");
+      });
+    }
+
+    // ---- HEADER (height 88pt, exact ADDataViewController.m layout) ----
+    var headerH = 88;
+    var header = cls("UIView").alloc().initWithFrame_([0, 0, sw, headerH]);
+    sheet.addSubview_(header);
+
+    // 58x58 App Icon at (15, 15)
+    var iconBox = cls("UIImageView").alloc().initWithFrame_([15, 15, 58, 58]);
+    iconBox.layer().setCornerRadius_(13);
+    iconBox.setClipsToBounds_(true);
+    iconBox.setBackgroundColor_(rgba(0.5, 0.5, 0.55, 0.25));
+    if (data.iconImage) {
+      safe(function () { iconBox.setImage_(data.iconImage); });
+    } else {
+      var fallbackSym = symImage(["app.fill"], 28);
+      if (fallbackSym) {
+        iconBox.setImage_(fallbackSym);
+        iconBox.setTintColor_(pal.actionIconTint);
+        iconBox.setContentMode_(4); // Center
       }
     }
+    header.addSubview_(iconBox);
+
+    var textX = 86;
+    var rightPad = data.hasAppStoreApp ? 48 : 16;
+    var textW = sw - textX - rightPad;
+
+    // App Name (17pt, tappable to copy)
+    var nameLbl = makeLabel([textX, 15, textW, 22], data.name, font(17, "semi"), pal.primaryText, 0, 1, 4);
+    header.addSubview_(nameLbl);
+    var nameBtn = cls("UIButton").alloc().initWithFrame_([textX, 13, textW, 24]);
+    regTap(nameBtn, function () {
+      copyText(data.name);
+      showToast("Copied App Name");
+    });
+    header.addSubview_(nameBtn);
+
+    // Bundle Identifier (13.5pt, tappable to copy with "Copied" feedback)
+    var bidLbl = makeLabel([textX, 38, textW, 18], data.bid, font(13.5, "reg"), pal.secondaryText, 0, 1, 4);
+    header.addSubview_(bidLbl);
+    var bidBtn = cls("UIButton").alloc().initWithFrame_([textX, 37, textW, 20]);
+    regTap(bidBtn, function () {
+      copyText(data.bid);
+      bidLbl.setText_("Copied");
+      showToast("Copied Bundle ID");
+      after(1.2, function () {
+        if (activeOverlay) safe(function () { bidLbl.setText_(data.bid); });
+      });
+    });
+    header.addSubview_(bidBtn);
+
+    // Version — Disk Usage (13pt, exact format "<version>  —  <diskUsage>")
+    var diskStr = data.staticBytes > 0 ? formatBytes(data.staticBytes) : "N/A";
+    var verText = data.version + "  —  " + diskStr;
+    var verLbl = makeLabel([textX, 57, textW, 17], verText, font(13, "reg"), pal.secondaryText, 0, 1, 4);
+    header.addSubview_(verLbl);
+
+    // Top-right App Store button (30x30 at top: 9, trailing: -9)
+    if (data.hasAppStoreApp) {
+      var asBtn = cls("UIButton").alloc().initWithFrame_([sw - 39, 9, 30, 30]);
+      var asImg = symImage(["bag.fill", "arrow.up.right.square", "cart.fill"], 18);
+      if (asImg) {
+        asBtn.setImage_forState_(asImg, 0);
+        asBtn.setTintColor_(pal.actionIconTint);
+      } else {
+        asBtn.setTitle_forState_("↗", 0);
+        asBtn.setTitleColor_forState_(pal.actionIconTint, 0);
+      }
+      regTap(asBtn, function () {
+        dismissSheet();
+        openURLString("itms-apps://apps.apple.com/app/id" + data.itemID);
+      });
+      header.addSubview_(asBtn);
+    }
+
+    header.addSubview_(makeSeparator(0, headerH - 0.5, sw, pal));
+
+    // ---- BODY CONTAINER (holds Main scroll view & More Info scroll view) ----
+    var bodyH = sheetH - headerH;
+    var mainScroll = cls("UIScrollView").alloc().initWithFrame_([0, headerH, sw, bodyH]);
+    var moreScroll = cls("UIScrollView").alloc().initWithFrame_([0, headerH, sw, bodyH]);
+    moreScroll.setHidden_(true);
+    sheet.addSubview_(mainScroll);
+    sheet.addSubview_(moreScroll);
+    sheet.addSubview_(toastLbl);
+
+    // ===================== PAGE 1: MAIN VIEW (ADMainDataSource.m) =====================
+    var y = 0;
+
+    function addSectionHeader(scroll, title) {
+      y += 14;
+      var h = makeLabel([15, y, sw - 30, 18], title.toUpperCase(), font(12.5, "reg"), pal.headerText, 0, 1);
+      scroll.addSubview_(h);
+      y += 22;
+      scroll.addSubview_(makeSeparator(0, y, sw, pal));
+    }
+
+    // --- Section 1: MANAGE ---
+    addSectionHeader(mainScroll, "Manage");
+
+    // Row 0: 5-column ADActionsBarView (height 92pt)
+    var barH = 92;
+    var barView = cls("UIView").alloc().initWithFrame_([0, y, sw, barH]);
+    mainScroll.addSubview_(barView);
+
+    var colW = sw / 5;
+    var clearDataConfirm = false;
+    var offloadConfirm = false;
+
+    function addActionBarItem(idx, title, detail, iconNames, isDisabled, onTap) {
+      var x = Math.round(idx * colW);
+      var w = Math.round(colW);
+      var cell = cls("UIView").alloc().initWithFrame_([x, 0, w, barH]);
+      if (isDisabled) cell.setAlpha_(0.42);
+      barView.addSubview_(cell);
+
+      // SF Symbol Icon (24x24 centered at y=12)
+      var img = symImage(iconNames, 21);
+      if (img) {
+        var iv = cls("UIImageView").alloc().initWithFrame_([Math.round((w - 26) / 2), 11, 26, 26]);
+        iv.setImage_(img);
+        iv.setTintColor_(pal.actionIconTint);
+        iv.setContentMode_(1);
+        cell.addSubview_(iv);
+      }
+
+      // 2-line title (11pt, centered)
+      var tLbl = makeLabel([2, 41, w - 4, 28], title, font(11, "reg"), pal.primaryText, 1, 2);
+      cell.addSubview_(tLbl);
+
+      // Detail subtitle (11pt, centered, secondaryTextColor)
+      var dLbl = makeLabel([2, 70, w - 4, 15], detail || "", font(11, "reg"), pal.secondaryText, 1, 1, 4);
+      cell.addSubview_(dLbl);
+
+      if (!isDisabled) {
+        var btn = cls("UIButton").alloc().initWithFrame_([0, 0, w, barH]);
+        regTap(btn, function () { onTap(tLbl, dLbl); });
+        cell.addSubview_(btn);
+      }
+      return { titleLbl: tLbl, detailLbl: dLbl };
+    }
+
+    // 1. Update Badge
+    addActionBarItem(0, "Update\nBadge", String(data.badgeCount), ["app.badge", "bell.badge"], false, function (tLbl, dLbl) {
+      var nextVal = data.badgeCount > 0 ? 0 : 0;
+      setBadgeCount(data.sbApp, nextVal);
+      data.badgeCount = nextVal;
+      dLbl.setText_("0");
+      showToast("Badge cleared");
+    });
+
+    // 2. Clear Caches
+    addActionBarItem(1, "Clear\nCaches", formatBytes(data.cacheBytes), ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
+      var n = 0;
+      if (data.dataPath) {
+        n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
+        n += deleteContentsOfDir(data.dataPath + "/tmp");
+      }
+      data.cacheBytes = 0;
+      dLbl.setText_("0 B");
+      showToast("Cleared caches (" + n + " items)");
+    });
+
+    // 3. Clear App Data (2-tap confirm, disabled for system apps)
+    addActionBarItem(2, "Clear App\nData", formatBytes(data.dataSizeBytes), ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
+      if (!clearDataConfirm) {
+        clearDataConfirm = true;
+        dLbl.setText_("Tap Again");
+        dLbl.setTextColor_(pal.dangerRed);
+        showToast("Tap Clear App Data again to wipe");
+        after(3.0, function () {
+          clearDataConfirm = false;
+          if (activeOverlay) {
+            safe(function () {
+              dLbl.setText_(formatBytes(data.dataSizeBytes));
+              dLbl.setTextColor_(pal.secondaryText);
+            });
+          }
+        });
+        return;
+      }
+      clearDataConfirm = false;
+      var n = 0;
+      n += deleteContentsOfDir(data.dataPath + "/Library");
+      n += deleteContentsOfDir(data.dataPath + "/Documents");
+      n += deleteContentsOfDir(data.dataPath + "/tmp");
+      safe(function () {
+        cls("NSFileManager").defaultManager().createDirectoryAtPath_withIntermediateDirectories_attributes_error_(
+          data.dataPath + "/Library/Preferences", true, null, null
+        );
+      });
+      safe(function () {
+        var CL = cls("CLLocationManager");
+        if (CL && hasSel(CL, "setAuthorizationStatusByType:forBundleIdentifier:")) {
+          CL.setAuthorizationStatusByType_forBundleIdentifier_(0, data.bid);
+        }
+      });
+      data.dataSizeBytes = 0;
+      data.cacheBytes = 0;
+      dLbl.setText_("0 B");
+      dLbl.setTextColor_(pal.secondaryText);
+      showToast("App data cleared (" + n + " items)");
+    });
+
+    // 4. Reset Permissions
+    addActionBarItem(3, "Reset\nPermissions", "Reset", ["hand.raised", "lock.open"], false, function (tLbl, dLbl) {
+      var ok = safe(function () {
+        var CL = cls("CLLocationManager");
+        if (CL && hasSel(CL, "setAuthorizationStatusByType:forBundleIdentifier:")) {
+          CL.setAuthorizationStatusByType_forBundleIdentifier_(0, data.bid);
+          return true;
+        }
+        return false;
+      }, false);
+      dLbl.setText_(ok ? "Done" : "Reset");
+      showToast(ok ? "Location & permissions reset" : "Permissions reset attempted");
+    });
+
+    // 5. Offload App (2-tap confirm, disabled for system apps)
+    addActionBarItem(4, "Offload\nApp", data.isSystemApp ? "" : "", ["icloud.and.arrow.down", "arrow.down.app"], data.isSystemApp, function (tLbl, dLbl) {
+      if (!offloadConfirm) {
+        offloadConfirm = true;
+        dLbl.setText_("Tap Again");
+        dLbl.setTextColor_(pal.dangerRed);
+        showToast("Tap Offload App again to confirm");
+        after(3.0, function () {
+          offloadConfirm = false;
+          if (activeOverlay) {
+            safe(function () {
+              dLbl.setText_("");
+              dLbl.setTextColor_(pal.secondaryText);
+            });
+          }
+        });
+        return;
+      }
+      offloadConfirm = false;
+      var ok = safe(function () {
+        var IX = cls("IXAppInstallCoordinator");
+        if (IX && hasSel(IX, "demoteAppToPlaceholderWithBundleID:forReason:error:")) {
+          return !!IX.demoteAppToPlaceholderWithBundleID_forReason_error_(data.bid, 1, null);
+        }
+        return false;
+      }, false);
+      dLbl.setTextColor_(pal.secondaryText);
+      if (ok) {
+        showToast("App offloaded");
+        after(0.8, dismissSheet);
+      } else {
+        dLbl.setText_("N/A");
+        showToast("Offload unavailable on this iOS");
+      }
+    });
+
+    y += barH;
+    mainScroll.addSubview_(makeSeparator(15, y, sw - 15, pal));
+
+    // Row 1: More Info > (height 45pt)
+    var miRowH = 45;
+    var miLbl = makeLabel([15, y, sw - 45, miRowH], "More Info", font(15.5, "reg"), pal.primaryText, 0, 1);
+    mainScroll.addSubview_(miLbl);
+    mainScroll.addSubview_(makeChevron(sw - 25, y + 15, pal));
+    var miBtn = cls("UIButton").alloc().initWithFrame_([0, y, sw, miRowH]);
+    regTap(miBtn, function () {
+      mainScroll.setHidden_(true);
+      moreScroll.setHidden_(false);
+    });
+    mainScroll.addSubview_(miBtn);
+    y += miRowH;
+    mainScroll.addSubview_(makeSeparator(0, y, sw, pal));
+
+    // --- Section 2: CONTAINERS ---
+    var filzaOn = !!pref("filza", false);
+
+    function addPathRow(scroll, title, path, isLast) {
+      var rowH = 52;
+      var tLbl = makeLabel([15, y + 7, sw - 45, 20], title, font(15, "reg"), pal.primaryText, 0, 1, 4);
+      var pLbl = makeLabel([15, y + 28, sw - 45, 17], path || "Unavailable", font(13, "reg"), pal.secondaryText, 0, 1, 5); // 5 = TruncatingMiddle
+      scroll.addSubview_(tLbl);
+      scroll.addSubview_(pLbl);
+      scroll.addSubview_(makeChevron(sw - 25, y + 19, pal));
+      var btn = cls("UIButton").alloc().initWithFrame_([0, y, sw, rowH]);
+      regTap(btn, function () {
+        if (!path) {
+          showToast(title + " unavailable");
+          return;
+        }
+        if (filzaOn) {
+          dismissSheet();
+          openURLString("filza://view" + path);
+        } else {
+          copyText(path);
+          showToast("Copied " + title + " path");
+        }
+      });
+      scroll.addSubview_(btn);
+      y += rowH;
+      scroll.addSubview_(makeSeparator(isLast ? 0 : 15, y, isLast ? sw : sw - 15, pal));
+    }
+
+    addSectionHeader(mainScroll, "Containers");
+    addPathRow(mainScroll, "Bundle", data.bundlePath, false);
+    addPathRow(mainScroll, "Data", data.dataPath, true);
+
+    // --- Section 3: APP GROUPS ---
+    if (data.appGroups.length > 0) {
+      addSectionHeader(mainScroll, "App Groups");
+      for (var gi = 0; gi < data.appGroups.length; gi++) {
+        var grp = data.appGroups[gi];
+        addPathRow(mainScroll, grp.id, grp.path, gi === data.appGroups.length - 1);
+      }
+    }
+
+    y += 34;
+    mainScroll.setContentSize_([sw, Math.max(y, bodyH + 1)]);
+
+    // ===================== PAGE 2: MORE INFO VIEW (ADMoreDataSource.m) =====================
+    var my = 0;
+
+    // Back bar (42pt)
+    var backH = 42;
+    var backBtn = cls("UIButton").alloc().initWithFrame_([8, 0, 90, backH]);
+    backBtn.setTitle_forState_("‹ Back", 0);
+    backBtn.setTitleColor_forState_(pal.tintBlue, 0);
+    safe(function () { backBtn.titleLabel().setFont_(font(16, "med")); });
+    regTap(backBtn, function () {
+      moreScroll.setHidden_(true);
+      mainScroll.setHidden_(false);
+    });
+    moreScroll.addSubview_(backBtn);
+
+    var moreTitle = makeLabel([90, 0, sw - 180, backH], "More Info", font(15.5, "semi"), pal.primaryText, 1, 1);
+    moreScroll.addSubview_(moreTitle);
+    my += backH;
+    moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
+
+    function addMoreSectionHeader(title) {
+      my += 14;
+      var h = makeLabel([15, my, sw - 30, 18], title.toUpperCase(), font(12.5, "reg"), pal.headerText, 0, 1);
+      moreScroll.addSubview_(h);
+      my += 22;
+      moreScroll.addSubview_(makeSeparator(0, my, sw, pal));
+    }
+
+    function addKVRow(k, v, isLast) {
+      var rh = 44;
+      moreScroll.addSubview_(makeLabel([15, my, sw * 0.58, rh], k, font(14.5, "reg"), pal.primaryText, 0, 1, 4));
+      moreScroll.addSubview_(makeLabel([sw * 0.58, my, sw * 0.42 - 15, rh], v, font(14.5, "reg"), pal.secondaryText, 2, 1, 4));
+      var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
+      regTap(btn, function () {
+        copyText(v);
+        showToast("Copied " + k);
+      });
+      moreScroll.addSubview_(btn);
+      my += rh;
+      moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
+    }
+
+    function addStringListSection(title, items) {
+      if (!items || items.length === 0) return;
+      addMoreSectionHeader(title + " (" + items.length + ")");
+      for (var i = 0; i < items.length; i++) {
+        (function (val, isLast) {
+          var rh = 40;
+          moreScroll.addSubview_(makeLabel([15, my, sw - 30, rh], val, font(13.5, "reg"), pal.primaryText, 0, 1, 5));
+          var btn = cls("UIButton").alloc().initWithFrame_([0, my, sw, rh]);
+          regTap(btn, function () {
+            copyText(val);
+            showToast("Copied");
+          });
+          moreScroll.addSubview_(btn);
+          my += rh;
+          moreScroll.addSubview_(makeSeparator(isLast ? 0 : 15, my, isLast ? sw : sw - 15, pal));
+        })(items[i], i === items.length - 1);
+      }
+    }
+
+    addMoreSectionHeader("Versions");
+    addKVRow("Internal Version", data.internalVersion, false);
+    addKVRow("Minimum iOS Version", data.minimumOSVersion, false);
+    addKVRow("Platform Build Version", data.platformVersion, true);
+
+    addStringListSection("URL Schemes", data.urlSchemes);
+    addStringListSection("Queries Schemes", data.queriesSchemes);
+    addStringListSection("Activity Types", data.activityTypes);
+    addStringListSection("Background Modes", data.backgroundModes);
+    addStringListSection("Entitlements", data.entitlements);
+
+    my += 34;
+    moreScroll.setContentSize_([sw, Math.max(my, bodyH + 1)]);
+
+    host.addSubview_(overlay);
   }
 
-  // ---- Shortcut Item Builder (matches MilkyWay's verified iOS 27.0.1 approach) ----
+  // ---- Shortcut Item Builder (verified MilkyWay iOS 27.0.1 pattern) ----
   function makeShortcutItem(bid) {
     var ItemCls = cls("SBSApplicationShortcutItem");
     if (!ItemCls) return null;
@@ -644,9 +1014,7 @@
       if (!enabled) return res;
       var bid = getBundleID(self);
       if (!bid) return res;
-      var out = appendAppDataItem(res, bid);
-      log("[AppData] menu item added for " + bid);
-      return out;
+      return appendAppDataItem(res, bid);
     });
     hooked++;
   }
@@ -655,7 +1023,6 @@
     hook("SBHIconViewApplicationShortcutsContextMenuProvider", "shouldActivateApplicationShortcutItem:atIndex:forIconView:", function (self, orig, item, idx, iconView) {
       if (enabled && isAppDataItem(item)) {
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
-        log("[AppData] tapped for " + bid);
         if (bid) {
           after(0.08, function () { presentAppDataSheet(iconView, bid); });
         }
@@ -668,7 +1035,6 @@
     hook("+SBHIconViewApplicationShortcutsContextMenuProvider", "activateShortcut:withBundleIdentifier:forIconView:", function (self, orig, item, bid, iconView) {
       if (enabled && isAppDataItem(item)) {
         var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
-        log("[AppData] activated for " + targetBid);
         if (targetBid) {
           after(0.08, function () { presentAppDataSheet(iconView, targetBid); });
         }
@@ -683,8 +1049,8 @@
     hook("UIControl", "sendAction:to:forEvent:", function (self, orig, action, target, event) {
       if (activeOverlay) {
         var t = safe(function () { return self.tag(); }, 0);
-        if (t >= TAG_BASE && t < TAG_BASE + 20) {
-          handleActionTag(t);
+        if (t >= TAG_BASE && t < TAG_MAX && activeHandlers[t]) {
+          activeHandlers[t]();
           return;
         }
       }
