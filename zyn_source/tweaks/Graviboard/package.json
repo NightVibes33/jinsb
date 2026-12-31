@@ -1,0 +1,61 @@
+{
+  "id": "com.nightvibes33.graviboard",
+  "name": "Graviboard",
+  "version": "1.0.0",
+  "author": "ZYN",
+  "description": "Real-time 2D gravity & collision physics for your iOS 27 Home Screen icons — shake or tap Drop to break icons loose, tilt your iPhone to tumble them around, tap Pop to launch them, and 120Hz spring-snap them cleanly back into place.",
+  "section": "Tweaks",
+  "prefs": [
+    {
+      "key": "shake",
+      "title": "Shake to Toggle",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "showPill",
+      "title": "Show Liquid Glass Pill",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "tilt",
+      "title": "Tilt Gravity (Accelerometer)",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "gravity",
+      "title": "Gravity Strength",
+      "kind": "choice",
+      "options": [
+        "Moon",
+        "Earth",
+        "Heavy"
+      ],
+      "default": "Earth"
+    },
+    {
+      "key": "bounce",
+      "title": "Bounciness",
+      "kind": "choice",
+      "options": [
+        "Low",
+        "Medium",
+        "Super Bouncy"
+      ],
+      "default": "Medium"
+    },
+    {
+      "key": "includeDock",
+      "title": "Include Dock Icons",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "note",
+      "title": "Icons never lose their real layout — shake again, swipe pages, or tap Reset to spring them back.",
+      "kind": "note"
+    }
+  ]
+}
