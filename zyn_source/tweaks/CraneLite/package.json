@@ -1,0 +1,32 @@
+{
+  "id": "com.nightvibes33.cranelite",
+  "name": "CraneLite",
+  "version": "1.0.0",
+  "author": "ZYN",
+  "description": "Multiple local data containers per app for jinsb — long-press any app icon and tap Containers to create fresh login containers, switch between saved data slots, reset the active container, or jump straight to the container in Filza.",
+  "section": "Utilities",
+  "prefs": [
+    {
+      "key": "theme",
+      "title": "Liquid Glass Style",
+      "kind": "choice",
+      "options": [
+        "Liquid Glass (Dark)",
+        "Liquid Glass (Light)",
+        "Clear Glass"
+      ],
+      "default": "Liquid Glass (Dark)"
+    },
+    {
+      "key": "autoOpen",
+      "title": "Auto-Open App After Switch",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "note",
+      "title": "Long-press any app icon and tap Containers. Swaps Documents, Library, and tmp inside the app's data container (Keychain is managed by iOS).",
+      "kind": "note"
+    }
+  ]
+}
