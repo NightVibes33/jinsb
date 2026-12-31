@@ -1,61 +1,61 @@
-// Graviboard 1.1.3 — Native 120Hz Home Screen icon gravity & collision physics for iOS 27 (jinsb)
-// Built on UIKit Dynamics (UIDynamicAnimator + UIGravityBehavior + UICollisionBehavior +
-// UIDynamicItemBehavior + UIFieldBehavior), inspired by Kritanta's Gravitation & Conrad Kramer's Graviboard.
-// Never mutates SBIconListModel — saves each icon's exact home center and 120Hz spring-snaps back cleanly.
+// Graviboard 2.0.0 — 120Hz Home Screen icon gravity, collisions, tilt physics & Liquid Glass controls
+// Built from scratch for iOS 27 (jinsb) on native UIKit Dynamics (UIDynamicAnimator).
+// Zero UIResponder _cmd-forwarding hooks; uses safe SBRootFolderController lifecycle hooks + CoreMotion.
 
 (function () {
-  var TAG_LOG = "[Graviboard]";
-  var BTN_TAG_DROP = 884101;
-  var BTN_TAG_POP = 884102;
-  var BTN_TAG_RESET = 884103;
-  var PILL_WIN_TAG = 884100;
+  var TAG = "[Graviboard]";
+  var PILL_WIN_TAG = 917301;
+  var BTN_DROP = 917311;
+  var BTN_POP = 917312;
+  var BTN_RESET = 917313;
 
-  var isActive = false;
-  var isEnabled = true;
-
-  // Saved original icon state: [{ view, ox, oy }]
-  var savedIcons = [];
+  // ---- State ----
+  var enabled = true;
+  var active = false;
+  var scrolling = false;
   var activeRoot = null;
   var activeList = null;
-  var activeScroll = null;
-  var startScrollX = 0;
+  var activeDock = null;
 
-  // Native UIKit Dynamics objects (120Hz inside SpringBoard)
-  var animator = null;
-  var gravityBehavior = null;
-  var collisionBehavior = null;
-  var itemBehavior = null;
-  var fingerField = null;
-  var lastFingerMs = 0;
+  // UIKit Dynamics handles (page + optional dock)
+  var pageAnim = null;
+  var pageGrav = null;
+  var pageColl = null;
+  var pageItem = null;
 
-  // Motion & Timers
-  var tiltStop = null;
-  var watcherStop = null;
+  var dockAnim = null;
+  var dockGrav = null;
+  var dockColl = null;
+  var dockItem = null;
+
+  // Saved original resting coordinates: { view, ox, oy }
+  var savedPageIcons = [];
+  var savedDockIcons = [];
+
+  // CoreMotion & timers
   var motionMgr = null;
+  var loopStop = null;
   var smoothAx = 0;
   var smoothAy = -1;
   var lastShakeMs = 0;
-  var lastGuardMs = 0;
+  var tickCount = 0;
+  var pendingRestart = false;
 
-  // Floating Liquid Glass Pill
-  var pillWindow = null;
+  // Liquid Glass floating pill
+  var pillWin = null;
   var pillHost = null;
   var pillGlass = null;
-  var pillDropBtn = null;
-  var pillPopBtn = null;
-  var pillResetBtn = null;
-  var pillDivider = null;
+  var btnDrop = null;
+  var btnPop = null;
+  var btnDivider = null;
+  var btnReset = null;
 
-  var buttonHooked = false;
-  var motionHooked = false;
-  var touchHooked = false;
+  // Hook guards
+  var hooksInstalled = false;
 
-  function safe(fn, fb) {
-    try {
-      return fn();
-    } catch (e) {
-      return fb;
-    }
+  // ---- Safe helpers ----
+  function safe(fn, fallback) {
+    try { return fn(); } catch (e) { return fallback; }
   }
 
   function hasSel(obj, selName) {
@@ -66,109 +66,76 @@
   function arrLen(a) {
     if (!a) return 0;
     if (typeof a.length === "number") return a.length;
-    return safe(function () { return a.count(); }, 0);
+    return safe(function () { return Number(a.count()) || 0; }, 0);
   }
 
-  function arrAt(a, i) {
+  function arrAt(a, idx) {
     if (!a) return null;
-    if (typeof a.length === "number") return a[i];
-    return safe(function () { return a.objectAtIndex_(i); }, null);
-  }
-
-  function getPref(key, fallback) {
-    var v = safe(function () { return pref(key); }, null);
-    return (v === null || v === undefined) ? fallback : v;
-  }
-
-  function getGravityMag() {
-    var g = getPref("gravity", "Earth");
-    if (g === "Moon") return 0.45;
-    if (g === "Heavy") return 2.25;
-    return 1.15;
-  }
-
-  function getElasticity() {
-    var b = getPref("bounce", "Medium");
-    if (b === "Low") return 0.25;
-    if (b === "Super Bouncy") return 0.85;
-    return 0.55;
+    if (typeof a.length === "number") return a[idx];
+    return safe(function () { return a.objectAtIndex_(idx); }, null);
   }
 
   function rgba(r, g, b, a) {
     return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a);
   }
 
+  function numPref(key, def, lo, hi) {
+    var v = safe(function () { return Number(pref(key, def)); }, def);
+    if (isNaN(v)) v = def;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+  }
+
+  function boolPref(key, def) {
+    var v = safe(function () { return pref(key, def); }, def);
+    if (v === undefined || v === null) return def;
+    return !!v;
+  }
+
+  function strPref(key, def) {
+    var v = safe(function () { return pref(key, def); }, def);
+    return (typeof v === "string" && v.length) ? v : def;
+  }
+
+  function isAlwaysOn() {
+    return strPref("mode", "Always On") === "Always On";
+  }
+
   function fireHaptic(style) {
     safe(function () {
       var Gen = cls("UIImpactFeedbackGenerator");
       if (!Gen) return;
-      var g = Gen.alloc().initWithStyle_(style || 0);
-      if (g) {
-        if (hasSel(g, "prepare")) g.prepare();
-        if (hasSel(g, "impactOccurred")) g.impactOccurred();
-      }
+      var g = Gen.alloc().initWithStyle_(style);
+      if (hasSel(g, "prepare")) g.prepare();
+      if (hasSel(g, "impactOccurred")) g.impactOccurred();
     });
   }
 
-  function sysFont(size, weight) {
-    var UF = cls("UIFont");
-    if (weight === "bold") return UF.boldSystemFontOfSize_(size);
-    if (weight === "semi") return safe(function () { return UF.systemFontOfSize_weight_(size, 0.23); }, UF.boldSystemFontOfSize_(size));
-    return UF.systemFontOfSize_(size);
+  function sysFont(size, semi) {
+    var F = cls("UIFont");
+    if (semi && hasSel(F, "systemFontOfSize:weight:")) {
+      return F.systemFontOfSize_weight_(size, 0.25);
+    }
+    return F.systemFontOfSize_(size);
   }
 
-  function sfImage(name, size) {
+  function sfImage(name, ptSize) {
     return safe(function () {
-      var UIImg = cls("UIImage");
+      var UIImage = cls("UIImage");
       var Cfg = cls("UIImageSymbolConfiguration");
-      if (Cfg && hasSel(Cfg, "configurationWithPointSize:weight:")) {
-        var cfg = Cfg.configurationWithPointSize_weight_(size, 6);
-        if (cfg && hasSel(UIImg, "systemImageNamed:withConfiguration:")) {
-          return UIImg.systemImageNamed_withConfiguration_(name, cfg);
-        }
+      if (Cfg && hasSel(Cfg, "configurationWithPointSize:weight:") && hasSel(UIImage, "systemImageNamed:withConfiguration:")) {
+        var c = Cfg.configurationWithPointSize_weight_(ptSize, 6);
+        return UIImage.systemImageNamed_withConfiguration_(name, c);
       }
-      if (hasSel(UIImg, "systemImageNamed:")) return UIImg.systemImageNamed_(name);
+      if (hasSel(UIImage, "systemImageNamed:")) {
+        return UIImage.systemImageNamed_(name);
+      }
       return null;
     }, null);
   }
 
-  function makeLiquidGlassView(frame, radius) {
-    var container = cls("UIView").alloc().initWithFrame_(frame);
-    safe(function () {
-      var l = container.layer();
-      l.setCornerRadius_(radius);
-      l.setMasksToBounds_(true);
-      if (hasSel(l, "setCornerCurve:")) l.setCornerCurve_("continuous");
-    });
-    var usedGlass = false;
-    safe(function () {
-      var GlassCls = cls("UIGlassEffect");
-      if (!GlassCls) return;
-      var eff = hasSel(GlassCls, "effectWithStyle:")
-        ? GlassCls.effectWithStyle_(1)
-        : GlassCls.alloc().init();
-      if (!eff) return;
-      if (hasSel(eff, "setInteractive:")) safe(function () { eff.setInteractive_(true); });
-      if (hasSel(eff, "setTintColor:")) safe(function () { eff.setTintColor_(rgba(0.10, 0.11, 0.15, 0.40)); });
-      var vev = cls("UIVisualEffectView").alloc().initWithEffect_(eff);
-      vev.setFrame_([0, 0, frame[2], frame[3]]);
-      vev.setAutoresizingMask_(18);
-      vev.setUserInteractionEnabled_(false);
-      container.addSubview_(vev);
-      usedGlass = true;
-    });
-    if (!usedGlass) {
-      container.setBackgroundColor_(rgba(0.11, 0.12, 0.16, 0.85));
-    }
-    safe(function () {
-      var l = container.layer();
-      l.setBorderWidth_(0.75);
-      l.setBorderColor_(rgba(1, 1, 1, 0.26).CGColor());
-    });
-    return container;
-  }
-
-  // ---- Screen / WindowScene / Home Screen Discovery (iOS 27 verified) ----
+  // ---- Screen / Scene / Home Screen Discovery ----
   function getScreenSize() {
     return safe(function () {
       var b = cls("UIScreen").mainScreen().bounds();
@@ -186,15 +153,27 @@
       var fallback = null;
       for (var i = 0; i < n; i++) {
         var sc = arrAt(scenes, i);
-        if (!sc) continue;
-        if (hasSel(sc, "windows")) {
-          if (!fallback) fallback = sc;
-          var st = safe(function () { return sc.activationState(); }, -1);
-          if (st === 0) return sc;
-        }
+        if (!sc || !hasSel(sc, "windows")) continue;
+        if (!fallback) fallback = sc;
+        if (safe(function () { return sc.activationState(); }, -1) === 0) return sc;
       }
       return fallback;
     }, null);
+  }
+
+  function isDeviceLocked() {
+    return safe(function () {
+      var LSM = cls("SBLockScreenManager");
+      if (!LSM) return false;
+      var mgr = null;
+      if (hasSel(LSM, "sharedInstanceForMainDisplayIfExists")) mgr = LSM.sharedInstanceForMainDisplayIfExists();
+      else if (hasSel(LSM, "sharedInstanceIfExists")) mgr = LSM.sharedInstanceIfExists();
+      else if (hasSel(LSM, "sharedInstance")) mgr = LSM.sharedInstance();
+      if (!mgr) return false;
+      if (hasSel(mgr, "isUILocked") && mgr.isUILocked()) return true;
+      if (hasSel(mgr, "isLockScreenVisible") && mgr.isLockScreenVisible()) return true;
+      return false;
+    }, false);
   }
 
   function findVisibleRootFolder() {
@@ -212,25 +191,6 @@
     return null;
   }
 
-  function isDeviceLocked() {
-    return safe(function () {
-      var LSM = cls("SBLockScreenManager");
-      if (!LSM) return false;
-      var mgr = null;
-      if (hasSel(LSM, "sharedInstanceForMainDisplayIfExists")) {
-        mgr = LSM.sharedInstanceForMainDisplayIfExists();
-      } else if (hasSel(LSM, "sharedInstanceIfExists")) {
-        mgr = LSM.sharedInstanceIfExists();
-      } else if (hasSel(LSM, "sharedInstance")) {
-        mgr = LSM.sharedInstance();
-      }
-      if (!mgr) return false;
-      if (hasSel(mgr, "isUILocked") && mgr.isUILocked()) return true;
-      if (hasSel(mgr, "isLockScreenVisible") && mgr.isLockScreenVisible()) return true;
-      return false;
-    }, false);
-  }
-
   function isHomeScreenVisible() {
     if (isDeviceLocked()) return false;
     var inApp = safe(function () {
@@ -242,6 +202,11 @@
     }, false);
     if (inApp) return false;
     return !!findVisibleRootFolder();
+  }
+
+  function isRootEditing(root) {
+    if (!root) return false;
+    return safe(function () { return hasSel(root, "isEditing") ? !!root.isEditing() : false; }, false);
   }
 
   function findCurrentIconList(root) {
@@ -258,8 +223,7 @@
     for (var i = 0; i < count; i++) {
       var lv = arrAt(lists, i);
       if (!lv) continue;
-      var hid = safe(function () { return !!lv.isHidden(); }, true);
-      if (hid) continue;
+      if (safe(function () { return !!lv.isHidden(); }, true)) continue;
       var fr = safe(function () { return lv.frame(); }, null);
       if (!fr || fr[2] < 100) continue;
       var dist = Math.abs(fr[0] - offX);
@@ -268,10 +232,25 @@
         best = lv;
       }
     }
-    return { list: best, scroll: scroll, scrollX: offX };
+    return best;
   }
 
-  function collectIconViews(container) {
+  function findDockIconList(root) {
+    if (!root) return null;
+    return safe(function () {
+      if (hasSel(root, "dockListView")) {
+        var dl = root.dockListView();
+        if (dl) return dl;
+      }
+      if (hasSel(root, "dockView")) {
+        var dv = root.dockView();
+        if (dv && hasSel(dv, "dockListView")) return dv.dockListView();
+      }
+      return null;
+    }, null);
+  }
+
+  function collectIcons(container) {
     var out = [];
     if (!container) return out;
     var SBIconView = cls("SBIconView");
@@ -300,25 +279,19 @@
     return out;
   }
 
-  // ---- CoreMotion Accelerometer (Shake + Live Tilt) ----
-  function initMotion() {
+  // ---- CoreMotion Accelerometer (Tilt + Shake) ----
+  function startMotion() {
     if (motionMgr) return;
     safe(function () {
       var CM = cls("CMMotionManager");
-      if (!CM) {
-        log(TAG_LOG + " CMMotionManager unavailable");
-        return;
-      }
+      if (!CM) return;
       var m = CM.alloc().init();
       if (!m) return;
-      if (hasSel(m, "isAccelerometerAvailable") && !m.isAccelerometerAvailable()) {
-        log(TAG_LOG + " accelerometer unavailable");
-        return;
-      }
-      m.setAccelerometerUpdateInterval_(0.05);
+      if (hasSel(m, "isAccelerometerAvailable") && !m.isAccelerometerAvailable()) return;
+      m.setAccelerometerUpdateInterval_(0.04);
       m.startAccelerometerUpdates();
       motionMgr = m;
-      log(TAG_LOG + " CoreMotion accelerometer started");
+      log(TAG + " CoreMotion ready");
     });
   }
 
@@ -328,7 +301,7 @@
     motionMgr = null;
   }
 
-  function readAcceleration() {
+  function readAccel() {
     if (!motionMgr) return null;
     return safe(function () {
       var d = motionMgr.accelerometerData();
@@ -339,204 +312,210 @@
     }, null);
   }
 
-  function checkShake(acc) {
-    if (!getPref("shake", true) || !acc) return false;
+  function computeGravityVector(acc) {
+    var mag = numPref("magnitude", 1.0, 0.1, 3.0);
+    if (!boolPref("useTilt", true) || !acc) {
+      return [0, mag];
+    }
+    // Smooth low-pass filter on accelerometer axes
+    smoothAx = smoothAx * 0.50 + acc[0] * 0.50;
+    smoothAy = smoothAy * 0.50 + acc[1] * 0.50;
+
+    var gx = smoothAx * mag * 1.35;
+    var gy = -smoothAy * mag * 1.35;
+
+    // Gentle downward bias when phone lies nearly flat on a table
+    if (Math.sqrt(smoothAx * smoothAx + smoothAy * smoothAy) < 0.14) {
+      gy += 0.35 * mag;
+    }
+    return [gx, gy];
+  }
+
+  function detectShake(acc) {
+    if (!boolPref("shakeAction", true) || !acc) return false;
     var now = Date.now();
-    if (now - lastShakeMs < 1400) return false;
-    var mag = Math.sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
-    if (mag > 2.25) {
+    if (now - lastShakeMs < 1300) return false;
+    var m = Math.sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
+    if (m > 2.25) {
       lastShakeMs = now;
       return true;
     }
     return false;
   }
 
-  // ---- Native 120Hz UIKit Dynamics Engine (Kritanta Gravitation architecture) ----
-  function startGravity() {
-    if (isActive || !isEnabled) return;
-    var root = findVisibleRootFolder();
-    if (!root) {
-      log(TAG_LOG + " start skipped: no visible SBRootFolderView");
-      return;
-    }
-    var editing = safe(function () { return hasSel(root, "isEditing") ? !!root.isEditing() : false; }, false);
-    if (editing) return;
-
-    var info = findCurrentIconList(root);
-    if (!info || !info.list) {
-      log(TAG_LOG + " start skipped: no active SBIconListView");
-      return;
-    }
-
-    var iconViews = collectIconViews(info.list);
-    if (iconViews.length === 0) {
-      log(TAG_LOG + " start skipped: 0 SBIconView found on page");
-      return;
-    }
-
+  // ---- UIKit Dynamics Builder (Page or Dock) ----
+  function buildDynamicsForContainer(container, icons, saveList) {
     var AnimCls = cls("UIDynamicAnimator");
     var GravCls = cls("UIGravityBehavior");
     var CollCls = cls("UICollisionBehavior");
     var ItemCls = cls("UIDynamicItemBehavior");
-    if (!AnimCls || !GravCls || !CollCls) {
-      log(TAG_LOG + " UIKit Dynamics classes unavailable");
-      return;
-    }
+    if (!AnimCls || !GravCls || !CollCls || !icons.length) return null;
 
-    activeRoot = root;
-    activeList = info.list;
-    activeScroll = info.scroll;
-    startScrollX = info.scrollX;
-
-    // Save exact resting centers before physics mutates anything (iOS 18-27 free-form safe)
-    savedIcons = [];
-    for (var i = 0; i < iconViews.length; i++) {
-      var v = iconViews[i];
+    // Record exact resting positions before physics touches anything
+    for (var i = 0; i < icons.length; i++) {
+      var v = icons[i];
       safe(function () {
-        v.layer().removeAnimationForKey_("gbResetX");
-        v.layer().removeAnimationForKey_("gbResetY");
-        v.layer().removeAnimationForKey_("gbResetR");
+        var l = v.layer();
+        l.removeAnimationForKey_("gbSnapX");
+        l.removeAnimationForKey_("gbSnapY");
+        l.removeAnimationForKey_("gbSnapR");
         v.setTransform_([1, 0, 0, 1, 0, 0]);
       });
       var c = safe(function () { return v.center(); }, [100, 100]);
-      savedIcons.push({ view: v, ox: c[0], oy: c[1] });
+      saveList.push({ view: v, ox: c[0], oy: c[1] });
     }
 
-    // Create native 120Hz UIDynamicAnimator attached to the active SBIconListView
-    var anim = safe(function () { return AnimCls.alloc().initWithReferenceView_(activeList); }, null);
-    if (!anim) {
-      log(TAG_LOG + " failed to create UIDynamicAnimator");
-      savedIcons = [];
-      return;
-    }
-
+    var anim = safe(function () { return AnimCls.alloc().initWithReferenceView_(container); }, null);
     var grav = safe(function () { return GravCls.alloc().init(); }, null);
     var coll = safe(function () { return CollCls.alloc().init(); }, null);
     var itemB = ItemCls ? safe(function () { return ItemCls.alloc().init(); }, null) : null;
-    if (grav && coll) {
-      for (var j = 0; j < iconViews.length; j++) {
-        var iv0 = iconViews[j];
-        safe(function () { grav.addItem_(iv0); });
-        safe(function () { coll.addItem_(iv0); });
-        if (itemB) safe(function () { itemB.addItem_(iv0); });
-      }
+    if (!anim || !grav || !coll) return null;
+
+    for (var j = 0; j < icons.length; j++) {
+      var iv = icons[j];
+      safe(function () { grav.addItem_(iv); });
+      safe(function () { coll.addItem_(iv); });
+      if (itemB) safe(function () { itemB.addItem_(iv); });
     }
 
-    if (!grav || !coll) {
-      log(TAG_LOG + " failed to create gravity/collision behaviors");
-      savedIcons = [];
-      return;
-    }
-
-    var mag = getGravityMag();
-    safe(function () { grav.setGravityDirection_([0, mag]); });
-
+    var vec = computeGravityVector(readAccel());
+    safe(function () { grav.setGravityDirection_(vec); });
     safe(function () {
       coll.setTranslatesReferenceBoundsIntoBoundary_(true);
       coll.setCollisionMode_(3); // UICollisionBehaviorModeEverything
     });
 
     if (itemB) {
-      safe(function () {
-        itemB.setElasticity_(getElasticity());
-        itemB.setFriction_(0.22);
-        itemB.setResistance_(0.10);
-        itemB.setAllowsRotation_(true);
-      });
+      applyItemBehaviorPrefs(itemB);
     }
 
     safe(function () { anim.addBehavior_(coll); });
     if (itemB) safe(function () { anim.addBehavior_(itemB); });
     safe(function () { anim.addBehavior_(grav); });
 
-    // Subtle scatter kick so stacked columns tumble naturally instead of dropping straight down
+    // Subtle initial scatter so stacked columns tumble organically
     if (itemB && hasSel(itemB, "addLinearVelocity:forItem:")) {
-      for (var k = 0; k < iconViews.length; k++) {
-        var iv = iconViews[k];
-        var vx = (Math.random() - 0.5) * 140;
-        var vy = -(Math.random() * 60 + 15);
+      var rotOk = boolPref("allowsRotation", true);
+      for (var k = 0; k < icons.length; k++) {
+        var iv2 = icons[k];
+        var vx = (Math.random() - 0.5) * 110;
+        var vy = -(Math.random() * 45 + 10);
         safe(function () {
-          itemB.addLinearVelocity_forItem_([vx, vy], iv);
-          if (hasSel(itemB, "addAngularVelocity:forItem:")) {
-            itemB.addAngularVelocity_forItem_((Math.random() - 0.5) * 2.2, iv);
+          itemB.addLinearVelocity_forItem_([vx, vy], iv2);
+          if (rotOk && hasSel(itemB, "addAngularVelocity:forItem:")) {
+            itemB.addAngularVelocity_forItem_((Math.random() - 0.5) * 2.0, iv2);
           }
         });
       }
     }
 
+    return { anim: anim, grav: grav, coll: coll, item: itemB };
+  }
 
+  function applyItemBehaviorPrefs(itemB) {
+    if (!itemB) return;
+    var el = numPref("bounce", 0.35, 0.0, 1.0);
+    var fr = numPref("friction", 0.15, 0.0, 1.0);
+    var res = numPref("resistance", 0.05, 0.0, 1.0);
+    var ares = numPref("angularResistance", 0.05, 0.0, 1.0);
+    var rot = boolPref("allowsRotation", true);
+    safe(function () {
+      itemB.setElasticity_(el);
+      itemB.setFriction_(fr);
+      itemB.setResistance_(res);
+      if (hasSel(itemB, "setAngularResistance:")) itemB.setAngularResistance_(ares);
+      itemB.setAllowsRotation_(rot);
+    });
+  }
 
-    animator = anim;
-    gravityBehavior = grav;
-    collisionBehavior = coll;
-    itemBehavior = itemB;
-    fingerField = null;
-    isActive = true;
-    lastGuardMs = Date.now();
+  function startGravity(withHaptic) {
+    if (!enabled || active || scrolling) return;
+    if (!isHomeScreenVisible()) return;
 
-    fireHaptic(1);
-    updatePillUI();
-    log(TAG_LOG + " 120Hz gravity ON (" + iconViews.length + " icons, mag=" + mag + ")");
+    var root = findVisibleRootFolder();
+    if (!root || isRootEditing(root)) return;
 
-    if (tiltStop) {
-      safe(function () { tiltStop(); });
-      tiltStop = null;
+    var list = findCurrentIconList(root);
+    if (!list) return;
+
+    var pageIcons = collectIcons(list);
+    if (!pageIcons.length) return;
+
+    savedPageIcons = [];
+    savedDockIcons = [];
+
+    var pDyn = buildDynamicsForContainer(list, pageIcons, savedPageIcons);
+    if (!pDyn) {
+      savedPageIcons = [];
+      return;
     }
-    // Lightweight 15Hz loop: updates tilt gravity vector + checks safety guards
-    tiltStop = every(0.066, tickActive);
+
+    activeRoot = root;
+    activeList = list;
+    pageAnim = pDyn.anim;
+    pageGrav = pDyn.grav;
+    pageColl = pDyn.coll;
+    pageItem = pDyn.item;
+
+    // Optional Dock gravity
+    if (boolPref("includeDock", false)) {
+      var dock = findDockIconList(root);
+      if (dock) {
+        var dIcons = collectIcons(dock);
+        if (dIcons.length) {
+          var dDyn = buildDynamicsForContainer(dock, dIcons, savedDockIcons);
+          if (dDyn) {
+            activeDock = dock;
+            dockAnim = dDyn.anim;
+            dockGrav = dDyn.grav;
+            dockColl = dDyn.coll;
+            dockItem = dDyn.item;
+          }
+        }
+      }
+    }
+
+    active = true;
+    if (withHaptic) fireHaptic(1);
+    updatePillUI();
+    log(TAG + " ON (" + savedPageIcons.length + " page, " + savedDockIcons.length + " dock)");
   }
 
   function popIcons() {
-    if (!isActive || !itemBehavior || !savedIcons.length) return;
+    if (!active) {
+      startGravity(true);
+      return;
+    }
     fireHaptic(2);
-    for (var i = 0; i < savedIcons.length; i++) {
-      var iv = savedIcons[i].view;
-      var vx = (Math.random() - 0.5) * 560;
-      var vy = -(Math.random() * 520 + 420);
-      var om = (Math.random() - 0.5) * 9.0;
-      safe(function () {
-        if (hasSel(itemBehavior, "addLinearVelocity:forItem:")) {
-          itemBehavior.addLinearVelocity_forItem_([vx, vy], iv);
-        }
-        if (hasSel(itemBehavior, "addAngularVelocity:forItem:")) {
-          itemBehavior.addAngularVelocity_forItem_(om, iv);
-        }
-      });
+    var rotOk = boolPref("allowsRotation", true);
+    function popGroup(itemB, list) {
+      if (!itemB || !list.length) return;
+      for (var i = 0; i < list.length; i++) {
+        var iv = list[i].view;
+        var vx = (Math.random() - 0.5) * 580;
+        var vy = -(Math.random() * 540 + 420);
+        var om = (Math.random() - 0.5) * 9.0;
+        safe(function () {
+          if (hasSel(itemB, "addLinearVelocity:forItem:")) {
+            itemB.addLinearVelocity_forItem_([vx, vy], iv);
+          }
+          if (rotOk && hasSel(itemB, "addAngularVelocity:forItem:")) {
+            itemB.addAngularVelocity_forItem_(om, iv);
+          }
+        });
+      }
     }
+    popGroup(pageItem, savedPageIcons);
+    popGroup(dockItem, savedDockIcons);
   }
 
-  function removeFingerField() {
-    if (fingerField && animator) {
-      safe(function () { animator.removeBehavior_(fingerField); });
-    }
-    fingerField = null;
-  }
-
-  function resetGravity(animated) {
-    if (tiltStop) {
-      safe(function () { tiltStop(); });
-      tiltStop = null;
-    }
-    var wasActive = isActive;
-    isActive = false;
-
-    removeFingerField();
-
-    if (animator) {
-      safe(function () { animator.removeAllBehaviors(); });
-    }
-    animator = null;
-    gravityBehavior = null;
-    collisionBehavior = null;
-    itemBehavior = null;
-
-
-
+  function restoreIconGroup(list, animated) {
+    if (!list.length) return;
     var SA = animated ? cls("CASpringAnimation") : null;
     var NSNum = animated ? cls("NSNumber") : null;
 
-    for (var i = 0; i < savedIcons.length; i++) {
-      var rec = savedIcons[i];
+    for (var i = 0; i < list.length; i++) {
+      var rec = list[i];
       var v = rec.view;
       if (!v) continue;
       safe(function () {
@@ -555,156 +534,123 @@
           var ax = SA.animationWithKeyPath_("transform.translation.x");
           ax.setFromValue_(NSNum.numberWithDouble_(dx));
           ax.setToValue_(NSNum.numberWithDouble_(0.0));
-          if (hasSel(ax, "setStiffness:")) ax.setStiffness_(290.0);
-          if (hasSel(ax, "setDamping:")) ax.setDamping_(22.0);
+          if (hasSel(ax, "setStiffness:")) ax.setStiffness_(300.0);
+          if (hasSel(ax, "setDamping:")) ax.setDamping_(23.0);
           if (hasSel(ax, "setMass:")) ax.setMass_(1.0);
-          ax.setDuration_(0.55);
-          l.addAnimation_forKey_(ax, "gbResetX");
+          ax.setDuration_(0.50);
+          l.addAnimation_forKey_(ax, "gbSnapX");
 
           var ay = SA.animationWithKeyPath_("transform.translation.y");
           ay.setFromValue_(NSNum.numberWithDouble_(dy));
           ay.setToValue_(NSNum.numberWithDouble_(0.0));
-          if (hasSel(ay, "setStiffness:")) ay.setStiffness_(290.0);
-          if (hasSel(ay, "setDamping:")) ay.setDamping_(22.0);
+          if (hasSel(ay, "setStiffness:")) ay.setStiffness_(300.0);
+          if (hasSel(ay, "setDamping:")) ay.setDamping_(23.0);
           if (hasSel(ay, "setMass:")) ay.setMass_(1.0);
-          ay.setDuration_(0.55);
-          l.addAnimation_forKey_(ay, "gbResetY");
+          ay.setDuration_(0.50);
+          l.addAnimation_forKey_(ay, "gbSnapY");
 
           var ar = SA.animationWithKeyPath_("transform.rotation.z");
           ar.setFromValue_(NSNum.numberWithDouble_(ang));
           ar.setToValue_(NSNum.numberWithDouble_(0.0));
-          if (hasSel(ar, "setStiffness:")) ar.setStiffness_(290.0);
-          if (hasSel(ar, "setDamping:")) ar.setDamping_(22.0);
+          if (hasSel(ar, "setStiffness:")) ar.setStiffness_(300.0);
+          if (hasSel(ar, "setDamping:")) ar.setDamping_(23.0);
           if (hasSel(ar, "setMass:")) ar.setMass_(1.0);
-          ar.setDuration_(0.55);
-          l.addAnimation_forKey_(ar, "gbResetR");
+          ar.setDuration_(0.50);
+          l.addAnimation_forKey_(ar, "gbSnapR");
         }
       });
     }
+  }
 
-    savedIcons = [];
+  function stopGravity(animated) {
+    var wasActive = active;
+    active = false;
+
+    if (pageAnim) safe(function () { pageAnim.removeAllBehaviors(); });
+    if (dockAnim) safe(function () { dockAnim.removeAllBehaviors(); });
+
+    pageAnim = null; pageGrav = null; pageColl = null; pageItem = null;
+    dockAnim = null; dockGrav = null; dockColl = null; dockItem = null;
+
+    restoreIconGroup(savedPageIcons, animated);
+    restoreIconGroup(savedDockIcons, animated);
+
+    savedPageIcons = [];
+    savedDockIcons = [];
     activeRoot = null;
     activeList = null;
-    activeScroll = null;
+    activeDock = null;
 
     if (wasActive && animated) fireHaptic(0);
     updatePillUI();
-    if (wasActive) log(TAG_LOG + " gravity OFF (animated=" + !!animated + ")");
+    if (wasActive) log(TAG + " OFF (animated=" + !!animated + ")");
   }
 
-  function tickActive() {
-    if (!isActive || !gravityBehavior) return;
-    var now = Date.now();
-
-    // Safety guard every 250ms: auto-reset if user leaves Home Screen, swipes pages, or edits
-    if (now - lastGuardMs > 250) {
-      lastGuardMs = now;
-      if (!isHomeScreenVisible()) {
-        resetGravity(false);
-        return;
-      }
-      if (activeScroll) {
-        var dragging = safe(function () { return !!activeScroll.isDragging() || !!activeScroll.isDecelerating(); }, false);
-        var curX = safe(function () { return activeScroll.contentOffset()[0]; }, startScrollX);
-        if (dragging || Math.abs(curX - startScrollX) > 22) {
-          resetGravity(true);
-          return;
-        }
-      }
-      if (activeRoot) {
-        var editing = safe(function () { return hasSel(activeRoot, "isEditing") ? !!activeRoot.isEditing() : false; }, false);
-        if (editing) {
-          resetGravity(false);
-          return;
-        }
-      }
-    }
-
-    // Accelerometer: shake-to-reset + real-time tilt gravity vector
-    var acc = readAcceleration();
-    if (acc) {
-      if (checkShake(acc)) {
-        resetGravity(true);
-        return;
-      }
-      var mag = getGravityMag();
-      if (getPref("tilt", true)) {
-        smoothAx = smoothAx * 0.55 + acc[0] * 0.45;
-        smoothAy = smoothAy * 0.55 + acc[1] * 0.45;
-        var gx = smoothAx * mag * 1.4;
-        var gy = -smoothAy * mag * 1.4;
-        if (Math.sqrt(smoothAx * smoothAx + smoothAy * smoothAy) < 0.14) {
-          gy += 0.35 * mag;
-        }
-        safe(function () { gravityBehavior.setGravityDirection_([gx, gy]); });
-      } else {
-        safe(function () { gravityBehavior.setGravityDirection_([0, mag]); });
-      }
-    }
-  }
-
-  // ---- Hooks (always non-blocking & deferred!) ----
-  function ensureButtonHook() {
-    if (buttonHooked) return;
-    buttonHooked = true;
+  // ---- Liquid Glass Floating Control Pill ----
+  function makeLiquidGlassView(frame, radius) {
+    var box = cls("UIView").alloc().initWithFrame_(frame);
+    box.setBackgroundColor_(rgba(0, 0, 0, 0));
     safe(function () {
-      hook("UIControl", "sendAction:to:forEvent:", function (self, orig, action, target, event) {
-        var tag = safe(function () { return self.tag(); }, 0);
-        if (tag === BTN_TAG_DROP) {
-          after(0.01, function () { startGravity(); });
-          return;
-        }
-        if (tag === BTN_TAG_POP) {
-          after(0.01, function () { popIcons(); });
-          return;
-        }
-        if (tag === BTN_TAG_RESET) {
-          after(0.01, function () { resetGravity(true); });
-          return;
-        }
-        return orig();
-      });
+      var l = box.layer();
+      l.setCornerRadius_(radius);
+      l.setMasksToBounds_(true);
+      if (hasSel(l, "setCornerCurve:")) l.setCornerCurve_("continuous");
     });
+    var ok = false;
+    safe(function () {
+      var G = cls("UIGlassEffect");
+      if (!G) return;
+      var eff = hasSel(G, "effectWithStyle:") ? G.effectWithStyle_(1) : G.alloc().init();
+      if (!eff) return;
+      if (hasSel(eff, "setInteractive:")) safe(function () { eff.setInteractive_(true); });
+      if (hasSel(eff, "setTintColor:")) safe(function () { eff.setTintColor_(rgba(0.10, 0.11, 0.15, 0.42)); });
+      var vev = cls("UIVisualEffectView").alloc().initWithEffect_(eff);
+      vev.setFrame_([0, 0, frame[2], frame[3]]);
+      vev.setAutoresizingMask_(18);
+      vev.setUserInteractionEnabled_(false);
+      box.addSubview_(vev);
+      ok = true;
+    });
+    if (!ok) {
+      box.setBackgroundColor_(rgba(0.12, 0.13, 0.17, 0.85));
+    }
+    safe(function () {
+      var l = box.layer();
+      l.setBorderWidth_(0.75);
+      l.setBorderColor_(rgba(1, 1, 1, 0.25).CGColor());
+    });
+    return box;
   }
 
-  // ---- Floating Liquid Glass Pill (AppData-proven UIWindowScene setup) ----
-  function makePillButton(frame, title, iconName, tag) {
-    var btn = cls("UIButton").buttonWithType_(0);
-    btn.setFrame_(frame);
-    btn.setTag_(tag);
-    btn.addTarget_action_forControlEvents_(btn, "layoutIfNeeded", 64);
-    btn.setTitle_forState_(title, 0);
-    btn.setTitleColor_forState_(rgba(1, 1, 1, 0.96), 0);
-    btn.setTitleColor_forState_(rgba(1, 1, 1, 0.55), 1);
-    safe(function () { btn.titleLabel().setFont_(sysFont(12.5, "semi")); });
+  function makePillBtn(frame, title, iconName, tag) {
+    var b = cls("UIButton").buttonWithType_(0);
+    b.setFrame_(frame);
+    b.setTag_(tag);
+    b.addTarget_action_forControlEvents_(b, "layoutIfNeeded", 64);
+    b.setTitle_forState_(title, 0);
+    b.setTitleColor_forState_(rgba(1, 1, 1, 0.96), 0);
+    b.setTitleColor_forState_(rgba(1, 1, 1, 0.55), 1);
+    safe(function () { b.titleLabel().setFont_(sysFont(12.5, true)); });
     var img = sfImage(iconName, 12.5);
     if (img) {
       safe(function () {
-        btn.setImage_forState_(img, 0);
-        btn.setTintColor_(rgba(1, 1, 1, 0.96));
+        b.setImage_forState_(img, 0);
+        b.setTintColor_(rgba(1, 1, 1, 0.96));
       });
     }
-    return btn;
+    return b;
   }
 
   function createPillIfNeeded() {
-    if (pillWindow && pillHost) return true;
-    ensureButtonHook();
+    if (pillWin && pillHost) return true;
     var scr = getScreenSize();
-    var sw = scr[0];
-    var w = 82;
-    var h = 32;
-    var x = sw - w - 14;
-    var y = 60;
+    var w = 82, h = 32;
+    var x = scr[0] - w - 14, y = 60;
 
-    var scene = getActiveWindowScene();
+    var sc = getActiveWindowScene();
     var win = null;
-    if (scene) {
-      win = safe(function () { return cls("UIWindow").alloc().initWithWindowScene_(scene); }, null);
-    }
-    if (!win) {
-      win = safe(function () { return cls("UIWindow").alloc().initWithFrame_([x, y, w, h]); }, null);
-    }
+    if (sc) win = safe(function () { return cls("UIWindow").alloc().initWithWindowScene_(sc); }, null);
+    if (!win) win = safe(function () { return cls("UIWindow").alloc().initWithFrame_([x, y, w, h]); }, null);
     if (!win) return false;
 
     win.setFrame_([x, y, w, h]);
@@ -724,128 +670,239 @@
     pillGlass.setAutoresizingMask_(18);
     host.addSubview_(pillGlass);
 
-    pillDropBtn = makePillButton([0, 0, w, h], " Drop", "arrow.down.circle.fill", BTN_TAG_DROP);
-    host.addSubview_(pillDropBtn);
+    btnDrop = makePillBtn([0, 0, w, h], " Drop", "arrow.down.circle.fill", BTN_DROP);
+    host.addSubview_(btnDrop);
 
-    pillPopBtn = makePillButton([0, 0, 72, h], " Pop", "sparkles", BTN_TAG_POP);
-    pillPopBtn.setHidden_(true);
-    host.addSubview_(pillPopBtn);
+    btnPop = makePillBtn([0, 0, 72, h], " Pop", "sparkles", BTN_POP);
+    btnPop.setHidden_(true);
+    host.addSubview_(btnPop);
 
-    pillDivider = cls("UIView").alloc().initWithFrame_([72, 8, 0.75, h - 16]);
-    pillDivider.setBackgroundColor_(rgba(1, 1, 1, 0.24));
-    pillDivider.setHidden_(true);
-    host.addSubview_(pillDivider);
+    btnDivider = cls("UIView").alloc().initWithFrame_([72, 8, 0.75, h - 16]);
+    btnDivider.setBackgroundColor_(rgba(1, 1, 1, 0.24));
+    btnDivider.setHidden_(true);
+    host.addSubview_(btnDivider);
 
-    pillResetBtn = makePillButton([73, 0, 79, h], " Reset", "arrow.counterclockwise", BTN_TAG_RESET);
-    pillResetBtn.setHidden_(true);
-    host.addSubview_(pillResetBtn);
+    btnReset = makePillBtn([73, 0, 79, h], " Reset", "arrow.counterclockwise", BTN_RESET);
+    btnReset.setHidden_(true);
+    host.addSubview_(btnReset);
 
-    pillWindow = win;
+    pillWin = win;
     pillHost = host;
-    log(TAG_LOG + " pill window ready (scene=" + (scene ? 1 : 0) + ", pos=" + Math.round(x) + "," + y + ")");
+    log(TAG + " pill ready (scene=" + (sc ? 1 : 0) + ")");
     return true;
   }
 
   function updatePillUI() {
-    var shouldShow = isEnabled && (isActive || getPref("showPill", true)) && isHomeScreenVisible();
-    if (!shouldShow) {
-      if (pillWindow) {
+    var want = enabled && boolPref("showPill", true) && isHomeScreenVisible();
+    if (!want) {
+      if (pillWin) {
         safe(function () {
-          pillWindow.setUserInteractionEnabled_(false);
-          pillWindow.setHidden_(true);
+          pillWin.setUserInteractionEnabled_(false);
+          pillWin.setHidden_(true);
         });
       }
       return;
     }
-
     if (!createPillIfNeeded()) return;
 
     var scr = getScreenSize();
-    var sw = scr[0];
-    var h = 32;
-    var y = 60;
-    var w = isActive ? 152 : 82;
-    var x = sw - w - 14;
+    var h = 32, y = 60;
+    var w = active ? 152 : 82;
+    var x = scr[0] - w - 14;
 
     safe(function () {
-      pillWindow.setFrame_([x, y, w, h]);
+      pillWin.setFrame_([x, y, w, h]);
       pillHost.setFrame_([0, 0, w, h]);
       if (pillGlass) pillGlass.setFrame_([0, 0, w, h]);
-      if (pillDropBtn) pillDropBtn.setHidden_(isActive);
-      if (pillPopBtn) pillPopBtn.setHidden_(!isActive);
-      if (pillDivider) pillDivider.setHidden_(!isActive);
-      if (pillResetBtn) pillResetBtn.setHidden_(!isActive);
-      pillWindow.setUserInteractionEnabled_(true);
-      pillWindow.setHidden_(false);
+      if (btnDrop) btnDrop.setHidden_(active);
+      if (btnPop) btnPop.setHidden_(!active);
+      if (btnDivider) btnDivider.setHidden_(!active);
+      if (btnReset) btnReset.setHidden_(!active);
+      pillWin.setUserInteractionEnabled_(true);
+      pillWin.setHidden_(false);
     });
   }
 
-  // ---- Idle Watcher (CoreMotion shake + Pill visibility sync) ----
-  function startWatcher() {
-    if (watcherStop) return;
-    var tickCount = 0;
-    watcherStop = every(0.10, function () {
-      if (!isEnabled) return;
+  // ---- Safe SpringBoard Lifecycle Hooks (ZERO UIResponder hooks) ----
+  function installHooks() {
+    if (hooksInstalled) return;
+    hooksInstalled = true;
+
+    // 1. Pill button tap handler (AppData-proven safe hook)
+    safe(function () {
+      hook("UIControl", "sendAction:to:forEvent:", function (self, orig, action, target, event) {
+        var t = safe(function () { return self.tag(); }, 0);
+        if (t === BTN_DROP) {
+          after(0.01, function () { startGravity(true); });
+          return;
+        }
+        if (t === BTN_POP) {
+          after(0.01, function () { popIcons(); });
+          return;
+        }
+        if (t === BTN_RESET) {
+          after(0.01, function () { stopGravity(true); });
+          return;
+        }
+        return orig();
+      });
+    });
+
+    // 2. Home Screen lifecycle & page-scroll hooks (SBRootFolderController)
+    if (cls("SBRootFolderController")) {
+      safe(function () {
+        hook("SBRootFolderController", "viewDidAppear:", function (self, orig, animated) {
+          orig();
+          after(0.05, function () {
+            scrolling = false;
+            updatePillUI();
+            if (enabled && isAlwaysOn() && !active) {
+              startGravity(false);
+            }
+          });
+        });
+      });
+
+      safe(function () {
+        hook("SBRootFolderController", "viewWillDisappear:", function (self, orig, animated) {
+          orig();
+          after(0.01, function () {
+            if (active) stopGravity(false);
+            updatePillUI();
+          });
+        });
+      });
+
+      safe(function () {
+        hook("SBRootFolderController", "folderViewDidScroll:", function (self, orig, folderView) {
+          orig();
+          if (active && !scrolling) {
+            scrolling = true;
+            after(0.01, function () { stopGravity(true); });
+          }
+        });
+      });
+
+      safe(function () {
+        hook("SBRootFolderController", "folderViewDidEndScrolling:", function (self, orig, folderView) {
+          orig();
+          after(0.08, function () {
+            scrolling = false;
+            if (enabled && isAlwaysOn() && !active && isHomeScreenVisible()) {
+              startGravity(false);
+            }
+          });
+        });
+      });
+    }
+  }
+
+  // ---- Main 15Hz Tilt + Shake + Guard Loop ----
+  function startLoop() {
+    if (loopStop) return;
+    loopStop = every(0.066, function () {
+      if (!enabled) return;
       tickCount++;
-      if (!isActive) {
-        if (getPref("shake", true)) {
-          var acc = readAcceleration();
-          if (checkShake(acc) && isHomeScreenVisible()) {
-            startGravity();
+
+      var acc = readAccel();
+
+      // Shake handling: Always On => Pop bounce; Shake/Pill => Toggle gravity
+      if (acc && detectShake(acc)) {
+        if (isAlwaysOn()) {
+          if (active) popIcons();
+          else if (isHomeScreenVisible()) startGravity(true);
+        } else {
+          if (active) stopGravity(true);
+          else if (isHomeScreenVisible()) startGravity(true);
+        }
+        return;
+      }
+
+      // Update live tilt gravity vector while active
+      if (active) {
+        var vec = computeGravityVector(acc);
+        if (pageGrav) safe(function () { pageGrav.setGravityDirection_(vec); });
+        if (dockGrav) safe(function () { dockGrav.setGravityDirection_(vec); });
+
+        // Periodic safety check (~4x/sec) for lock, app launch, or jiggle-edit mode
+        if (tickCount % 4 === 0) {
+          if (!isHomeScreenVisible() || isRootEditing(activeRoot)) {
+            stopGravity(false);
             return;
           }
         }
-        if (tickCount % 6 === 0) {
+      } else {
+        // Periodic visibility sync & Always-On auto-start (~2x/sec)
+        if (tickCount % 8 === 0) {
           updatePillUI();
+          if (isAlwaysOn() && !scrolling && isHomeScreenVisible()) {
+            startGravity(false);
+          }
         }
       }
     });
   }
 
-  function stopWatcher() {
-    if (watcherStop) {
-      safe(function () { watcherStop(); });
-      watcherStop = null;
+  function stopLoop() {
+    if (loopStop) {
+      safe(function () { loopStop(); });
+      loopStop = null;
     }
   }
 
-  // ---- Lifecycle ----
-  ensureButtonHook();
-  initMotion();
-  startWatcher();
-  after(0.7, function () { updatePillUI(); });
-
-  onPrefs(function () {
-    updatePillUI();
-    if (isActive && itemBehavior) {
-      safe(function () { itemBehavior.setElasticity_(getElasticity()); });
-    }
-    if (isActive && gravityBehavior && !getPref("tilt", true)) {
-      safe(function () { gravityBehavior.setGravityDirection_([0, getGravityMag()]); });
-    }
-    log(TAG_LOG + " prefs updated (shake=" + getPref("shake", true) + ", pill=" + getPref("showPill", true) + ", tilt=" + getPref("tilt", true) + ")");
-  });
-
-  onSwitch(function (on) {
-    isEnabled = !!on;
-    if (!isEnabled) {
-      resetGravity(true);
-      stopWatcher();
-      stopMotion();
-      if (pillWindow) {
-        safe(function () {
-          pillWindow.setUserInteractionEnabled_(false);
-          pillWindow.setHidden_(true);
-        });
+  function scheduleRestartIfNeeded() {
+    if (pendingRestart) return;
+    pendingRestart = true;
+    after(0.15, function () {
+      pendingRestart = false;
+      if (enabled && isAlwaysOn() && isHomeScreenVisible()) {
+        startGravity(false);
       }
-      log(TAG_LOG + " disabled");
-    } else {
-      initMotion();
-      startWatcher();
-      after(0.3, function () { updatePillUI(); });
-      log(TAG_LOG + " enabled");
+    });
+  }
+
+  // ---- Lifecycle ----
+  installHooks();
+  startMotion();
+  startLoop();
+
+  after(0.35, function () {
+    updatePillUI();
+    if (enabled && isAlwaysOn() && isHomeScreenVisible()) {
+      startGravity(false);
     }
   });
 
-  log(TAG_LOG + " loaded v1.1.3 (UIKit Dynamics 120Hz)");
+  onPrefChange(function () {
+    updatePillUI();
+    if (active) {
+      applyItemBehaviorPrefs(pageItem);
+      applyItemBehaviorPrefs(dockItem);
+      // If includeDock or mode changed, cleanly restart gravity with new settings
+      var wantDock = boolPref("includeDock", false);
+      if ((wantDock && !dockAnim) || (!wantDock && dockAnim)) {
+        stopGravity(false);
+        scheduleRestartIfNeeded();
+      }
+    } else if (isAlwaysOn() && isHomeScreenVisible()) {
+      startGravity(false);
+    }
+    log(TAG + " prefs updated (mode=" + strPref("mode", "Always On") + ", dock=" + boolPref("includeDock", false) + ", mag=" + numPref("magnitude", 1.0, 0.1, 3.0) + ")");
+  });
+
+  onStop(function () {
+    enabled = false;
+    stopLoop();
+    stopGravity(true);
+    stopMotion();
+    if (pillWin) {
+      safe(function () {
+        pillWin.setUserInteractionEnabled_(false);
+        pillWin.setHidden_(true);
+      });
+    }
+    log(TAG + " stopped");
+  });
+
+  log(TAG + " loaded v2.0.0 (120Hz UIKit Dynamics)");
 })();
