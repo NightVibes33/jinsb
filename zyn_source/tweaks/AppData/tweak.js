@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.2.5";
+  var VER = "1.2.6";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -1182,7 +1182,7 @@
     }
 
     // Backdrop tap-to-dismiss area above the sheet
-    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, openOffset, sw, sheetY]);
+    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh + openOffset]);
     bgBtn.setBackgroundColor_(rgba(0, 0, 0, 0));
     regTap(bgBtn, function () {
       fireHaptic(0);
@@ -1763,60 +1763,89 @@
       if (b && b.length >= 2 && !isNaN(Number(b[1]))) return Number(b[1]);
       var off = safe(function () { return dismissScroll.contentOffset(); }, null);
       if (off && off.length >= 2 && !isNaN(Number(off[1]))) return Number(off[1]);
+      var lb = safe(function () { return dismissScroll.layer().bounds(); }, null);
+      if (lb && lb.length >= 2 && !isNaN(Number(lb[1]))) return Number(lb[1]);
       return null;
     }
 
-    // Responsive 40ms poller: reads bounds().y (proven reliable in jinsb), closes INSTANTLY at bottom
+    function springSnapBack(fromPull, fromAlpha) {
+      safe(function () {
+        dismissScroll.setContentOffset_animated_([0, openOffset], false);
+        scrimView.setAlpha_(1.0);
+        var NSNum = cls("NSNumber");
+        var SA = cls("CASpringAnimation");
+        if (SA && NSNum && fromPull > 1) {
+          var snap = SA.animationWithKeyPath_("transform.translation.y");
+          snap.setFromValue_(NSNum.numberWithDouble_(fromPull));
+          snap.setToValue_(NSNum.numberWithDouble_(0.0));
+          if (hasSel(snap, "setDamping:")) snap.setDamping_(21.0);
+          if (hasSel(snap, "setStiffness:")) snap.setStiffness_(340.0);
+          if (hasSel(snap, "setMass:")) snap.setMass_(1.0);
+          snap.setDuration_(0.42);
+          shadowWrap.layer().addAnimation_forKey_(snap, "adSnapBack");
+        }
+        var BA = cls("CABasicAnimation");
+        if (BA && NSNum && fromAlpha < 0.99) {
+          var f = BA.animationWithKeyPath_("opacity");
+          f.setFromValue_(NSNum.numberWithDouble_(fromAlpha));
+          f.setToValue_(NSNum.numberWithDouble_(1.0));
+          f.setDuration_(0.22);
+          scrimView.layer().addAnimation_forKey_(f, "adScrimBack");
+        }
+      });
+    }
+
+    // Proven recursive after(0.05) loop: 120Hz spring snap-back + instant bottom close
     var lastAlpha = 1.0;
     var prevOy = openOffset;
-    var loggedOnce = false;
-    stopDismissPoll = every(0.04, function () {
-      if (sheetGen !== myGen || !activeOverlay) {
-        if (stopDismissPoll) { safe(function () { stopDismissPoll(); }); stopDismissPoll = null; }
-        return;
-      }
+    var stillTicks = 0;
+    var pollAlive = true;
+    stopDismissPoll = function () { pollAlive = false; };
+
+    function pollTick() {
+      if (!pollAlive || sheetGen !== myGen || !activeOverlay) return;
       var oy = readScrollY();
-      if (oy === null) return;
-      if (!loggedOnce) {
-        loggedOnce = true;
-        log("[AppData] scrollPoll active oy=" + Math.round(oy) + " openOffset=" + openOffset);
-      }
-      var velDown = prevOy - oy;
-      prevOy = oy;
+      if (oy !== null) {
+        var velDown = prevOy - oy;
+        if (Math.abs(oy - prevOy) < 1.5) stillTicks++;
+        else stillTicks = 0;
+        prevOy = oy;
 
-      var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
-      if (Math.abs(a - lastAlpha) > 0.015) {
-        lastAlpha = a;
-        safe(function () { scrimView.setAlpha_(a); });
-      }
+        var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
+        if (Math.abs(a - lastAlpha) > 0.015) {
+          lastAlpha = a;
+          safe(function () { scrimView.setAlpha_(a); });
+        }
 
-      // Close INSTANTLY as soon as swiped down near the bottom (even before lifting finger)
-      if (oy <= 140) {
-        fireHaptic(0);
-        dismissSheet();
-        return;
-      }
-      if (isDismissing) return;
+        // Instant close as soon as swiped past ~55% down (no waiting for finger lift or animation)
+        if (oy <= openOffset * 0.45) {
+          fireHaptic(0);
+          dismissSheet();
+          return;
+        }
 
-      var dragging = safe(function () { return !!dismissScroll.isDragging(); }, false);
-      if (dragging) {
-        snappingBack = false;
-        return;
-      }
-
-      var pulledDown = openOffset - oy;
-      // Dismiss smoothly if released after pulling > 95pt OR flicking downward
-      if (pulledDown > 95 || (pulledDown > 22 && velDown > 10)) {
-        fireHaptic(0);
-        smoothDismiss();
-      } else if (pulledDown > 2 && !snappingBack) {
-        var decel = safe(function () { return !!dismissScroll.isDecelerating(); }, false);
-        if (!decel) {
-          snappingBack = true;
-          safe(function () { dismissScroll.setContentOffset_animated_([0, openOffset], true); });
+        if (!isDismissing) {
+          var dragging = safe(function () { return !!dismissScroll.isDragging(); }, false);
+          var pulledDown = openOffset - oy;
+          if (!dragging) {
+            if (pulledDown > 110 || (pulledDown > 22 && velDown > 10)) {
+              fireHaptic(0);
+              smoothDismiss();
+              return;
+            } else if (pulledDown > 2 && !snappingBack && stillTicks >= 1) {
+              snappingBack = true;
+              lastAlpha = 1.0;
+              prevOy = openOffset;
+              springSnapBack(pulledDown, a);
+            }
+          } else {
+            snappingBack = false;
+          }
         }
       }
-    });
+      after(0.05, pollTick);
+    }
+    after(0.05, pollTick);
     log("[AppData] presented Liquid Glass sheet for " + bid + " (" + sheetW + "x" + sheetH + ", mode=" + pal.mode + ")");
   }
 

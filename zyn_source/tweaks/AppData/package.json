@@ -1,7 +1,7 @@
 {
   "id": "com.nightvibes33.appdata",
   "name": "AppData",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "author": "ZYN",
   "description": "iOS 27 Liquid Glass edition of Fouad Raheb's AppData \u2014 floating UIGlassEffect sheet (no blur) with Manage actions (Update Badge, Clear App Data, Reset Permissions, Offload App), More Info (versions, URL schemes, entitlements), Containers, and App Groups.",
   "section": "Utilities",
