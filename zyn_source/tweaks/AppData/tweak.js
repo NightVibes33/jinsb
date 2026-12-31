@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.2.1";
+  var VER = "1.2.2";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -17,11 +17,7 @@
   var nextTag = TAG_BASE;
   var lastTapMs = 0;
   var uiControlHooked = false;
-  var panHooked = false;
-  var PAN_TAG = 773999;
-  var activePan = null;
-  var activePanTarget = null;
-  var activePanHandler = null;
+  var stopDismissPoll = null;
   var sheetGen = 0;
 
   function safe(fn, fb) {
@@ -233,54 +229,6 @@
         if (hasSel(sc, "setStiffness:")) sc.setStiffness_(290.0);
         sc.setDuration_(0.38);
         sheetWrapView.layer().addAnimation_forKey_(sc, "adScaleIn");
-      }
-    });
-  }
-
-  function animateSheetSpringTo(sheetWrapView, scrimView, fromY, toY, fromAlpha, toAlpha, velocityY, isDismiss, durationOut) {
-    safe(function () {
-      var NSNum = cls("NSNumber");
-      var SA = cls("CASpringAnimation");
-      var BA = cls("CABasicAnimation");
-      if (sheetWrapView) {
-        sheetWrapView.setTransform_([1, 0, 0, 1, 0, toY]);
-        if (isDismiss && BA && NSNum) {
-          var outAnim = BA.animationWithKeyPath_("transform.translation.y");
-          outAnim.setFromValue_(NSNum.numberWithDouble_(fromY));
-          outAnim.setToValue_(NSNum.numberWithDouble_(toY));
-          outAnim.setDuration_(durationOut || 0.22);
-          var TF = cls("CAMediaTimingFunction");
-          if (TF && hasSel(TF, "functionWithName:")) {
-            outAnim.setTimingFunction_(TF.functionWithName_("easeOut"));
-          }
-          sheetWrapView.layer().addAnimation_forKey_(outAnim, "adSlideOut");
-        } else if (SA && NSNum) {
-          var snap = SA.animationWithKeyPath_("transform.translation.y");
-          snap.setFromValue_(NSNum.numberWithDouble_(fromY));
-          snap.setToValue_(NSNum.numberWithDouble_(toY));
-          if (hasSel(snap, "setDamping:")) snap.setDamping_(26.0);
-          if (hasSel(snap, "setStiffness:")) snap.setStiffness_(360.0);
-          if (hasSel(snap, "setMass:")) snap.setMass_(1.0);
-          if (velocityY && hasSel(snap, "setInitialVelocity:")) {
-            var dist = Math.abs(toY - fromY);
-            if (dist > 1) {
-              var iv = Math.max(-18, Math.min(18, -velocityY / dist));
-              snap.setInitialVelocity_(iv);
-            }
-          }
-          snap.setDuration_(0.42);
-          sheetWrapView.layer().addAnimation_forKey_(snap, "adSnapBack");
-        }
-      }
-      if (scrimView) {
-        scrimView.setAlpha_(toAlpha);
-        if (BA && NSNum) {
-          var f = BA.animationWithKeyPath_("opacity");
-          f.setFromValue_(NSNum.numberWithDouble_(fromAlpha));
-          f.setToValue_(NSNum.numberWithDouble_(toAlpha));
-          f.setDuration_(isDismiss ? (durationOut || 0.22) : 0.22);
-          scrimView.layer().addAnimation_forKey_(f, "adScrimFade");
-        }
       }
     });
   }
@@ -733,22 +681,73 @@
     return total;
   }
 
+  function normContainerPath(p) {
+    if (!p) return "";
+    if (p.indexOf("/var/") === 0) return "/private" + p;
+    return p;
+  }
+
+  function calcDirSizeEnum(dirPath, budget) {
+    if (!dirPath) return 0;
+    var total = 0;
+    safe(function () {
+      var fm = cls("NSFileManager").defaultManager();
+      if (!fm || !fm.fileExistsAtPath_(dirPath)) return;
+      var en = hasSel(fm, "enumeratorAtPath:") ? fm.enumeratorAtPath_(dirPath) : null;
+      if (!en) return;
+      var deadline = budget.deadline || (Date.now() + 220);
+      while (budget.count < budget.max && Date.now() <= deadline) {
+        var rel = cleanStr(strVal(en.nextObject()));
+        if (!rel) break;
+        budget.count++;
+        var attrs = safe(function () {
+          return hasSel(en, "fileAttributes") ? en.fileAttributes() : fm.attributesOfItemAtPath_error_(dirPath + "/" + rel, 0);
+        }, null);
+        if (!attrs) continue;
+        var ftype = safe(function () {
+          return hasSel(attrs, "fileType") ? strVal(attrs.fileType()) : strVal(dictGet(attrs, "NSFileType"));
+        }, "");
+        if (ftype === "NSFileTypeDirectory") continue;
+        var sz = safe(function () {
+          return hasSel(attrs, "fileSize") ? numVal(attrs.fileSize()) : 0;
+        }, 0);
+        if (sz <= 0) sz = safe(function () { return numVal(dictGet(attrs, "NSFileSize")); }, 0);
+        if (sz > 0) total += sz;
+      }
+      if (budget.count >= budget.max || Date.now() > deadline) budget.capped = true;
+    });
+    return total;
+  }
+
   function calcCacheSize(dataPath, appGroups) {
     var budget = { count: 0, max: 1200, capped: false, deadline: Date.now() + 220 };
     var bytes = 0;
-    if (dataPath) {
-      bytes += calcDirSize(dataPath + "/Library/Caches", budget);
-      bytes += calcDirSize(dataPath + "/tmp", budget);
+    var readable = false;
+    var dp = normContainerPath(dataPath);
+    if (dp) {
+      safe(function () {
+        var fm = cls("NSFileManager").defaultManager();
+        if (fm) {
+          readable = !!(fm.isReadableFileAtPath_(dp + "/Library/Caches") || fm.isReadableFileAtPath_(dp + "/tmp"));
+        }
+      });
+      bytes += calcDirSize(dp + "/Library/Caches", budget);
+      bytes += calcDirSize(dp + "/tmp", budget);
+      if (bytes === 0 && budget.count === 0) {
+        bytes += calcDirSizeEnum(dp + "/Library/Caches", budget);
+        bytes += calcDirSizeEnum(dp + "/tmp", budget);
+      }
     }
     if (appGroups && appGroups.length > 0) {
       for (var i = 0; i < appGroups.length; i++) {
         if (budget.capped) break;
         if (appGroups[i] && appGroups[i].path) {
-          bytes += calcDirSize(appGroups[i].path + "/Library/Caches", budget);
+          var gp = normContainerPath(appGroups[i].path);
+          bytes += calcDirSize(gp + "/Library/Caches", budget);
         }
       }
     }
-    return { bytes: bytes, files: budget.count, capped: budget.capped };
+    return { bytes: bytes, files: budget.count, capped: budget.capped, readable: readable };
   }
 
   function extractGroupsFromDict(dict, outList, seen) {
@@ -960,7 +959,7 @@
       " data=" + (dataPath ? "ok" : "none") +
       " groups=" + appGroups.length +
       " disk=" + staticBytes + "/" + dynamicBytes +
-      " cache=" + cacheInfo.bytes + (cacheInfo.capped ? "+" : "") + "(" + cacheInfo.files + ")" +
+      " cache=" + cacheInfo.bytes + (cacheInfo.capped ? "+" : "") + "(" + cacheInfo.files + ",r=" + (cacheInfo.readable ? 1 : 0) + ")" +
       " icon=" + (iconImg ? 1 : 0));
 
     return {
@@ -977,6 +976,7 @@
       dataSizeCapped: dataSizeCapped,
       cacheBytes: cacheInfo.bytes,
       cacheCapped: cacheInfo.capped,
+      cacheReadable: cacheInfo.readable,
       badgeCount: getBadgeCount(sbApp),
       hasAppStoreApp: itemID > 0,
       itemID: itemID,
@@ -1129,9 +1129,10 @@
   function dismissSheet() {
     sheetGen++;
     activeHandlers = {};
-    activePanHandler = null;
-    activePan = null;
-    activePanTarget = null;
+    if (stopDismissPoll) {
+      safe(function () { stopDismissPoll(); });
+      stopDismissPoll = null;
+    }
     if (activeOverlay) {
       safe(function () { activeOverlay.removeFromSuperview(); });
       activeOverlay = null;
@@ -1241,24 +1242,9 @@
     }
   }
 
-  function ensurePanHook() {
-    if (panHooked) return;
-    panHooked = true;
-    if (cls("UIRefreshControl")) {
-      hook("UIRefreshControl", "endRefreshing", function (self, orig) {
-        if (activePanHandler && safe(function () { return self.tag() === PAN_TAG; }, false)) {
-          activePanHandler();
-          return;
-        }
-        orig();
-      });
-    }
-  }
-
   function presentAppDataSheet(iconView, bid, preIconImg) {
     try {
       ensureUIControlHook();
-      ensurePanHook();
       presentAppDataSheetImpl(iconView, bid, preIconImg);
     } catch (e) {
       log("[AppData] sheet error: " + String(e));
@@ -1283,23 +1269,56 @@
     overlay.setBackgroundColor_(rgba(0, 0, 0, 0));
     activeOverlay = overlay;
 
-    var isDismissing = false;
-    var curDragY = 0;
+    // Backdrop scrim (fades dynamically as you drag the sheet down)
+    var scrimView = cls("UIView").alloc().initWithFrame_([0, 0, sw, sh]);
+    scrimView.setBackgroundColor_(pal.scrim);
+    scrimView.setUserInteractionEnabled_(false);
+    overlay.addSubview_(scrimView);
 
-    // Backdrop scrim + tap-to-dismiss button (alpha animated independently from Liquid Glass sheet)
-    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh]);
-    bgBtn.setBackgroundColor_(pal.scrim);
-    overlay.addSubview_(bgBtn);
-
-    // Floating iOS 27 Liquid Glass Sheet (inset 10pt, bottom 14pt, continuous squircle r=40)
+    // Floating iOS 27 Liquid Glass Sheet geometry
     var marginX = 10;
     var bottomGap = 14;
     var sheetW = sw - marginX * 2;
     var sheetH = Math.min(Math.round(sh * 0.72), 620);
     var sheetY = sh - sheetH - bottomGap;
 
-    // Shadow wrapper (masksToBounds=false)
-    var shadowWrap = cls("UIView").alloc().initWithFrame_([marginX, sheetY, sheetW, sheetH]);
+    // Native 120Hz vertical paging UIScrollView for true 1:1 finger-tracking swipe-to-dismiss
+    // Page 0 (y=0..sh): empty (dismissed) | Page 1 (y=sh..2*sh): floating Liquid Glass sheet
+    var dismissScroll = cls("UIScrollView").alloc().initWithFrame_([0, 0, sw, sh]);
+    dismissScroll.setBackgroundColor_(rgba(0, 0, 0, 0));
+    dismissScroll.setPagingEnabled_(true);
+    dismissScroll.setBounces_(true);
+    dismissScroll.setAlwaysBounceVertical_(true);
+    dismissScroll.setShowsVerticalScrollIndicator_(false);
+    dismissScroll.setShowsHorizontalScrollIndicator_(false);
+    safe(function () { dismissScroll.setDelaysContentTouches_(false); });
+    safe(function () { dismissScroll.setContentInsetAdjustmentBehavior_(2); });
+    dismissScroll.setContentSize_([sw, sh * 2]);
+    dismissScroll.setContentOffset_animated_([0, sh], false);
+    overlay.addSubview_(dismissScroll);
+
+    var isDismissing = false;
+    function smoothDismiss() {
+      if (isDismissing) return;
+      isDismissing = true;
+      var closingGen = myGen;
+      safe(function () { dismissScroll.setContentOffset_animated_([0, 0], true); });
+      after(0.36, function () {
+        if (sheetGen === closingGen) dismissSheet();
+      });
+    }
+
+    // Backdrop tap-to-dismiss area above the sheet on Page 1
+    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, sh, sw, sheetY + 12]);
+    bgBtn.setBackgroundColor_(rgba(0, 0, 0, 0));
+    regTap(bgBtn, function () {
+      fireHaptic(0);
+      smoothDismiss();
+    });
+    dismissScroll.addSubview_(bgBtn);
+
+    // Shadow wrapper placed on Page 1 (y = sh + sheetY)
+    var shadowWrap = cls("UIView").alloc().initWithFrame_([marginX, sh + sheetY, sheetW, sheetH]);
     shadowWrap.setBackgroundColor_(rgba(0, 0, 0, 0));
     safe(function () {
       var sl = shadowWrap.layer();
@@ -1308,84 +1327,7 @@
       sl.setShadowRadius_(28);
       sl.setShadowOffset_([0, 10]);
     });
-    overlay.addSubview_(shadowWrap);
-
-    function smoothDismiss(fromY, vy) {
-      if (isDismissing) return;
-      isDismissing = true;
-      var closingGen = myGen;
-      var targetY = sheetH + bottomGap + 36;
-      var rem = Math.max(40, targetY - fromY);
-      var speed = Math.max(1100, (vy || 0) + 850);
-      var dur = Math.max(0.14, Math.min(0.26, rem / speed));
-      var curAlpha = Math.max(0.0, 1.0 - Math.min(1.0, Math.max(0.0, fromY) / (sheetH * 0.85)) * 0.85);
-      animateSheetSpringTo(shadowWrap, bgBtn, fromY, targetY, curAlpha, 0.0, vy || 0, true, dur);
-      after(dur + 0.02, function () {
-        if (sheetGen === closingGen) dismissSheet();
-      });
-    }
-
-    regTap(bgBtn, function () {
-      fireHaptic(0);
-      smoothDismiss(curDragY, 0);
-    });
-
-    // Interactive 1:1 finger-tracking swipe-to-dismiss (UIPanGestureRecognizer -> UIRefreshControl target)
-    safe(function () {
-      var PanCls = cls("UIPanGestureRecognizer");
-      var TargetCls = cls("UIRefreshControl");
-      if (!PanCls || !TargetCls) return;
-      var pTarget = TargetCls.alloc().init();
-      pTarget.setTag_(PAN_TAG);
-      var pan = PanCls.alloc().initWithTarget_action_(pTarget, "endRefreshing");
-      if (!pan) return;
-      activePanTarget = pTarget;
-      activePan = pan;
-      activePanHandler = function () {
-        if (isDismissing || sheetGen !== myGen || !activePan) return;
-        var st = safe(function () { return numVal(activePan.state()); }, 0);
-        var tr = safe(function () { return activePan.translationInView_(overlay); }, null);
-        var dy = (tr && tr.length >= 2) ? Number(tr[1]) : 0;
-
-        if (st === 1) {
-          // Began: clear any in-flight spring so sheet locks 1:1 to finger
-          safe(function () {
-            shadowWrap.layer().removeAnimationForKey_("adSlideIn");
-            shadowWrap.layer().removeAnimationForKey_("adSnapBack");
-            bgBtn.layer().removeAnimationForKey_("adScrimFade");
-          });
-          curDragY = 0;
-          return;
-        }
-
-        if (st === 2) {
-          // Changed: smooth 1:1 downward tracking + rubber-band upward resistance
-          var offsetY = dy >= 0 ? dy : -Math.min(26, Math.pow(-dy, 0.72) * 0.45);
-          curDragY = offsetY;
-          shadowWrap.setTransform_([1, 0, 0, 1, 0, offsetY]);
-          var prog = Math.min(1.0, Math.max(0.0, offsetY / (sheetH * 0.85)));
-          bgBtn.setAlpha_(1.0 - prog * 0.85);
-          return;
-        }
-
-        if (st === 3 || st === 4 || st === 5) {
-          // Ended / Cancelled / Failed
-          var vel = safe(function () { return activePan.velocityInView_(overlay); }, null);
-          var vy = (vel && vel.length >= 2) ? Number(vel[1]) : 0;
-          var shouldDismiss = (st === 3) && (curDragY > sheetH * 0.30 || (vy > 650 && curDragY > 18));
-          if (shouldDismiss) {
-            fireHaptic(0);
-            smoothDismiss(curDragY, vy);
-          } else {
-            var curAlpha = 1.0 - Math.min(1.0, Math.max(0.0, curDragY / (sheetH * 0.85))) * 0.85;
-            var fromY = curDragY;
-            curDragY = 0;
-            animateSheetSpringTo(shadowWrap, bgBtn, fromY, 0.0, curAlpha, 1.0, vy, false, 0.38);
-          }
-        }
-      };
-      shadowWrap.addGestureRecognizer_(pan);
-    });
+    dismissScroll.addSubview_(shadowWrap);
 
     var sheet = makeLiquidGlassView(
       [0, 0, sheetW, sheetH],
@@ -1481,7 +1423,7 @@
 
     // Top-right real Liquid Glass circular buttons: Close (X) and optional App Store
     var rightX = sheetW - 18 - 34;
-    var closePill = makeGlassCircleBtn([rightX, 24, 34, 34], ["xmark"], "✕", pal, pal.primaryText, function () { smoothDismiss(curDragY, 0); });
+    var closePill = makeGlassCircleBtn([rightX, 24, 34, 34], ["xmark"], "✕", pal, pal.primaryText, smoothDismiss);
     header.addSubview_(closePill);
     var rightReserve = 18 + 34 + 10;
 
@@ -1649,8 +1591,10 @@
 
     // 2. Clear Caches
     var cacheDetailStr = !data.dataPath
-      ? "0 B"
-      : (formatBytes(data.cacheBytes) + (data.cacheCapped ? "+" : ""));
+      ? "N/A"
+      : (data.cacheBytes > 0
+          ? (formatBytes(data.cacheBytes) + (data.cacheCapped ? "+" : ""))
+          : (data.cacheReadable ? "0 B" : "Locked"));
     var dataDetailStr = !data.dataPath
       ? "0 B"
       : (data.dataSizeBytes > 0 ? (formatBytes(data.dataSizeBytes) + (data.dataSizeCapped ? "+" : "")) : "0 B");
@@ -1972,8 +1916,29 @@
     // Show persistent window + smooth native 120Hz CoreAnimation spring entrance + haptic
     sheetHost.addSubview_(overlay);
     sheetWindow.setHidden_(false);
-    animateSheetEntrance(bgBtn, shadowWrap, sheetH);
+    animateSheetEntrance(scrimView, shadowWrap, sheetH);
     fireHaptic(1);
+
+    // Lightweight poller while sheet is open: syncs scrim opacity to scroll position & tears down at Page 0
+    var lastAlpha = 1.0;
+    stopDismissPoll = every(0.06, function () {
+      if (sheetGen !== myGen || !activeOverlay) {
+        if (stopDismissPoll) { safe(function () { stopDismissPoll(); }); stopDismissPoll = null; }
+        return;
+      }
+      var off = safe(function () { return dismissScroll.contentOffset(); }, null);
+      if (!off || off.length < 2) return;
+      var oy = Number(off[1]);
+      var a = Math.max(0.0, Math.min(1.0, oy / sh));
+      if (Math.abs(a - lastAlpha) > 0.015) {
+        lastAlpha = a;
+        safe(function () { scrimView.setAlpha_(a); });
+      }
+      if (oy <= 10) {
+        fireHaptic(0);
+        dismissSheet();
+      }
+    });
     log("[AppData] presented Liquid Glass sheet for " + bid + " (" + sheetW + "x" + sheetH + ", mode=" + pal.mode + ")");
   }
 
