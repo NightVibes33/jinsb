@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.1.1";
+  var VER = "1.2.7";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -17,6 +17,10 @@
   var nextTag = TAG_BASE;
   var lastTapMs = 0;
   var uiControlHooked = false;
+  var scrollEndHooked = false;
+  var DISMISS_SCROLL_TAG = 773998;
+  var activeScrollEndFn = null;
+  var stopDismissPoll = null;
   var sheetGen = 0;
 
   function safe(fn, fb) {
@@ -166,10 +170,83 @@
 
   function font(size, weight) {
     var UF = cls("UIFont");
+    if (weight === "tab") {
+      return safe(function () {
+        return hasSel(UF, "monospacedDigitSystemFontOfSize:weight:")
+          ? UF.monospacedDigitSystemFontOfSize_weight_(size, 0.20)
+          : UF.boldSystemFontOfSize_(size);
+      }, UF.systemFontOfSize_(size));
+    }
+    if (weight === "mono") {
+      return safe(function () {
+        return hasSel(UF, "monospacedSystemFontOfSize:weight:")
+          ? UF.monospacedSystemFontOfSize_weight_(size, 0.0)
+          : UF.systemFontOfSize_(size);
+      }, UF.systemFontOfSize_(size));
+    }
+    if (weight === "heavy") return safe(function () { return UF.systemFontOfSize_weight_(size, 0.40); }, UF.boldSystemFontOfSize_(size));
     if (weight === "bold") return UF.boldSystemFontOfSize_(size);
     if (weight === "semi") return safe(function () { return UF.systemFontOfSize_weight_(size, 0.23); }, UF.boldSystemFontOfSize_(size));
     if (weight === "med") return safe(function () { return UF.systemFontOfSize_weight_(size, 0.12); }, UF.systemFontOfSize_(size));
     return UF.systemFontOfSize_(size);
+  }
+
+  function fireHaptic(style) {
+    safe(function () {
+      var Gen = cls("UIImpactFeedbackGenerator");
+      if (!Gen) return;
+      var g = Gen.alloc().initWithStyle_(style || 0);
+      if (g) {
+        if (hasSel(g, "prepare")) g.prepare();
+        if (hasSel(g, "impactOccurred")) g.impactOccurred();
+      }
+    });
+  }
+
+  function animateSheetEntrance(scrimView, sheetWrapView, sheetH) {
+    safe(function () {
+      var NSNum = cls("NSNumber");
+      var BA = cls("CABasicAnimation");
+      if (BA && NSNum && scrimView) {
+        var fade = BA.animationWithKeyPath_("opacity");
+        fade.setFromValue_(NSNum.numberWithDouble_(0.0));
+        fade.setToValue_(NSNum.numberWithDouble_(1.0));
+        fade.setDuration_(0.22);
+        scrimView.layer().addAnimation_forKey_(fade, "adScrimIn");
+      }
+      var SA = cls("CASpringAnimation");
+      if (SA && NSNum && sheetWrapView) {
+        var slide = SA.animationWithKeyPath_("transform.translation.y");
+        slide.setFromValue_(NSNum.numberWithDouble_(sheetH + 48));
+        slide.setToValue_(NSNum.numberWithDouble_(0.0));
+        if (hasSel(slide, "setDamping:")) slide.setDamping_(26.0);
+        if (hasSel(slide, "setStiffness:")) slide.setStiffness_(310.0);
+        if (hasSel(slide, "setMass:")) slide.setMass_(1.0);
+        slide.setDuration_(0.42);
+        sheetWrapView.layer().addAnimation_forKey_(slide, "adSlideIn");
+
+        var sc = SA.animationWithKeyPath_("transform.scale");
+        sc.setFromValue_(NSNum.numberWithDouble_(0.96));
+        sc.setToValue_(NSNum.numberWithDouble_(1.0));
+        if (hasSel(sc, "setDamping:")) sc.setDamping_(24.0);
+        if (hasSel(sc, "setStiffness:")) sc.setStiffness_(290.0);
+        sc.setDuration_(0.38);
+        sheetWrapView.layer().addAnimation_forKey_(sc, "adScaleIn");
+      }
+    });
+  }
+
+  function pulseView(v) {
+    safe(function () {
+      var BA = cls("CABasicAnimation");
+      var NSNum = cls("NSNumber");
+      if (!BA || !NSNum || !v) return;
+      var anim = BA.animationWithKeyPath_("opacity");
+      anim.setFromValue_(NSNum.numberWithDouble_(0.55));
+      anim.setToValue_(NSNum.numberWithDouble_(1.0));
+      anim.setDuration_(0.22);
+      v.layer().addAnimation_forKey_(anim, "adTapFlash");
+    });
   }
 
   function symImage(names, ptSize) {
@@ -263,78 +340,110 @@
     var isClear = themePref === "Clear Glass";
     var isLight = themePref === "Liquid Glass (Light)" || themePref === "Light";
 
+    var accents = {
+      blue: rgba(0.10, 0.56, 1.0, 1),
+      blueBg: rgba(0.10, 0.56, 1.0, isLight ? 0.14 : 0.22),
+      amber: rgba(1.0, 0.62, 0.04, 1),
+      amberBg: rgba(1.0, 0.62, 0.04, isLight ? 0.14 : 0.22),
+      red: rgba(1.0, 0.28, 0.24, 1),
+      redBg: rgba(1.0, 0.28, 0.24, isLight ? 0.14 : 0.22),
+      purple: rgba(0.75, 0.35, 0.95, 1),
+      purpleBg: rgba(0.75, 0.35, 0.95, isLight ? 0.14 : 0.22),
+      teal: rgba(0.20, 0.72, 0.95, 1),
+      tealBg: rgba(0.20, 0.72, 0.95, isLight ? 0.14 : 0.22),
+      indigo: rgba(0.37, 0.36, 0.90, 1),
+      indigoBg: rgba(0.37, 0.36, 0.90, isLight ? 0.14 : 0.22),
+      green: rgba(0.19, 0.82, 0.35, 1),
+      greenBg: rgba(0.19, 0.82, 0.35, isLight ? 0.14 : 0.22)
+    };
+
     if (isClear) {
       return {
         mode: "clear",
-        glassStyle: 1, // UIGlassEffectStyleClear
-        sheetTint: rgba(0.08, 0.08, 0.11, 0.24),
-        sheetFallbackBg: rgba(0.08, 0.09, 0.12, 0.62),
-        sheetBorder: rgba(1, 1, 1, 0.34),
-        cardBg: rgba(1, 1, 1, 0.10),
-        cardBorder: rgba(1, 1, 1, 0.22),
+        glassStyle: 1,
+        sheetTint: rgba(0.06, 0.07, 0.10, 0.22),
+        sheetFallbackBg: rgba(0.08, 0.09, 0.12, 0.64),
+        sheetBorder: rgba(1, 1, 1, 0.38),
+        topHighlight: rgba(1, 1, 1, 0.28),
+        cardBg: rgba(1, 1, 1, 0.11),
+        cardBorder: rgba(1, 1, 1, 0.24),
         wellBg: rgba(1, 1, 1, 0.14),
-        pillBg: rgba(1, 1, 1, 0.15),
-        grabber: rgba(1, 1, 1, 0.42),
+        pillTint: rgba(1, 1, 1, 0.14),
+        pillBg: rgba(1, 1, 1, 0.18),
+        metaPillBg: rgba(1, 1, 1, 0.14),
+        grabber: rgba(1, 1, 1, 0.46),
         primaryText: rgba(1, 1, 1, 0.98),
-        secondaryText: rgba(0.92, 0.93, 0.98, 0.74),
-        actionIconTint: rgba(1, 1, 1, 0.92),
-        headerText: rgba(0.92, 0.93, 0.98, 0.66),
-        separator: rgba(1, 1, 1, 0.16),
-        chevron: rgba(1, 1, 1, 0.42),
-        tintBlue: rgba(0.24, 0.68, 1.0, 1),
-        dangerRed: rgba(1.0, 0.36, 0.32, 1),
-        toastBg: rgba(0.10, 0.10, 0.14, 0.88),
-        scrim: rgba(0, 0, 0, 0.18)
+        secondaryText: rgba(0.92, 0.94, 1.0, 0.76),
+        actionIconTint: rgba(1, 1, 1, 0.94),
+        headerText: rgba(0.92, 0.94, 1.0, 0.66),
+        separator: rgba(1, 1, 1, 0.17),
+        chevron: rgba(1, 1, 1, 0.44),
+        tintBlue: accents.blue,
+        dangerRed: accents.red,
+        toastTint: rgba(0.06, 0.07, 0.10, 0.72),
+        toastBg: rgba(0.10, 0.11, 0.15, 0.92),
+        scrim: rgba(0, 0, 0, 0.24),
+        accents: accents
       };
     }
 
     if (isLight) {
       return {
         mode: "light",
-        glassStyle: 0, // UIGlassEffectStyleRegular
-        sheetTint: rgba(0.98, 0.98, 1.0, 0.42),
-        sheetFallbackBg: rgba(0.96, 0.97, 0.99, 0.82),
-        sheetBorder: rgba(1, 1, 1, 0.68),
-        cardBg: rgba(1, 1, 1, 0.38),
-        cardBorder: rgba(1, 1, 1, 0.58),
+        glassStyle: 0,
+        sheetTint: rgba(0.98, 0.98, 1.0, 0.48),
+        sheetFallbackBg: rgba(0.96, 0.97, 0.99, 0.86),
+        sheetBorder: rgba(1, 1, 1, 0.78),
+        topHighlight: rgba(1, 1, 1, 0.85),
+        cardBg: rgba(1, 1, 1, 0.46),
+        cardBorder: rgba(1, 1, 1, 0.66),
         wellBg: rgba(0, 0, 0, 0.06),
-        pillBg: rgba(1, 1, 1, 0.52),
-        grabber: rgba(0, 0, 0, 0.24),
-        primaryText: rgba(0.05, 0.05, 0.07, 0.96),
-        secondaryText: rgba(0.18, 0.18, 0.22, 0.72),
-        actionIconTint: rgba(0.10, 0.10, 0.14, 0.86),
-        headerText: rgba(0.24, 0.24, 0.28, 0.68),
-        separator: rgba(0, 0, 0, 0.10),
+        pillTint: rgba(1, 1, 1, 0.50),
+        pillBg: rgba(1, 1, 1, 0.64),
+        metaPillBg: rgba(0, 0, 0, 0.06),
+        grabber: rgba(0, 0, 0, 0.22),
+        primaryText: rgba(0.04, 0.04, 0.06, 0.96),
+        secondaryText: rgba(0.18, 0.19, 0.24, 0.72),
+        actionIconTint: rgba(0.10, 0.10, 0.14, 0.88),
+        headerText: rgba(0.24, 0.25, 0.30, 0.68),
+        separator: rgba(0, 0, 0, 0.09),
         chevron: rgba(0, 0, 0, 0.30),
         tintBlue: rgba(0.0, 0.48, 1.0, 1),
-        dangerRed: rgba(0.92, 0.22, 0.18, 1),
-        toastBg: rgba(0.10, 0.10, 0.14, 0.90),
-        scrim: rgba(0, 0, 0, 0.16)
+        dangerRed: rgba(0.90, 0.20, 0.16, 1),
+        toastTint: rgba(0.10, 0.10, 0.14, 0.80),
+        toastBg: rgba(0.10, 0.11, 0.15, 0.92),
+        scrim: rgba(0, 0, 0, 0.20),
+        accents: accents
       };
     }
 
     // Default: Liquid Glass (Dark)
     return {
       mode: "dark",
-      glassStyle: 0, // UIGlassEffectStyleRegular
-      sheetTint: rgba(0.07, 0.07, 0.10, 0.48),
-      sheetFallbackBg: rgba(0.09, 0.09, 0.12, 0.78),
-      sheetBorder: rgba(1, 1, 1, 0.24),
-      cardBg: rgba(1, 1, 1, 0.08),
-      cardBorder: rgba(1, 1, 1, 0.16),
-      wellBg: rgba(1, 1, 1, 0.11),
-      pillBg: rgba(1, 1, 1, 0.13),
-      grabber: rgba(1, 1, 1, 0.34),
-      primaryText: rgba(1, 1, 1, 0.97),
-      secondaryText: rgba(0.92, 0.93, 0.97, 0.68),
-      actionIconTint: rgba(0.95, 0.96, 1.0, 0.88),
-      headerText: rgba(0.88, 0.90, 0.96, 0.58),
+      glassStyle: 0,
+      sheetTint: rgba(0.06, 0.07, 0.10, 0.52),
+      sheetFallbackBg: rgba(0.08, 0.09, 0.12, 0.82),
+      sheetBorder: rgba(1, 1, 1, 0.26),
+      topHighlight: rgba(1, 1, 1, 0.22),
+      cardBg: rgba(1, 1, 1, 0.085),
+      cardBorder: rgba(1, 1, 1, 0.17),
+      wellBg: rgba(1, 1, 1, 0.12),
+      pillTint: rgba(1, 1, 1, 0.12),
+      pillBg: rgba(1, 1, 1, 0.14),
+      metaPillBg: rgba(1, 1, 1, 0.11),
+      grabber: rgba(1, 1, 1, 0.36),
+      primaryText: rgba(1, 1, 1, 0.98),
+      secondaryText: rgba(0.90, 0.92, 0.98, 0.68),
+      actionIconTint: rgba(0.95, 0.96, 1.0, 0.92),
+      headerText: rgba(0.86, 0.89, 0.96, 0.58),
       separator: rgba(1, 1, 1, 0.13),
       chevron: rgba(1, 1, 1, 0.34),
-      tintBlue: rgba(0.16, 0.60, 1.0, 1),
-      dangerRed: rgba(1.0, 0.32, 0.28, 1),
-      toastBg: rgba(0.12, 0.12, 0.16, 0.92),
-      scrim: rgba(0, 0, 0, 0.22)
+      tintBlue: accents.blue,
+      dangerRed: accents.red,
+      toastTint: rgba(0.07, 0.08, 0.12, 0.78),
+      toastBg: rgba(0.10, 0.11, 0.16, 0.94),
+      scrim: rgba(0, 0, 0, 0.28),
+      accents: accents
     };
   }
 
@@ -704,6 +813,8 @@
       return !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
     }, false);
 
+    var dataSizeBytes = dynamicBytes;
+
     var iconImg = getIconImage(iconView, bid);
 
     log("[AppData] probe " + bid +
@@ -717,6 +828,7 @@
       " data=" + (dataPath ? "ok" : "none") +
       " groups=" + appGroups.length +
       " disk=" + staticBytes + "/" + dynamicBytes +
+
       " icon=" + (iconImg ? 1 : 0));
 
     return {
@@ -729,7 +841,7 @@
       appGroups: appGroups,
       staticBytes: staticBytes,
       dynamicBytes: dynamicBytes,
-      dataSizeBytes: dynamicBytes,
+      dataSizeBytes: dataSizeBytes,
       badgeCount: getBadgeCount(sbApp),
       hasAppStoreApp: itemID > 0,
       itemID: itemID,
@@ -882,12 +994,20 @@
   function dismissSheet() {
     sheetGen++;
     activeHandlers = {};
+    activeScrollEndFn = null;
+    if (stopDismissPoll) {
+      safe(function () { stopDismissPoll(); });
+      stopDismissPoll = null;
+    }
     if (activeOverlay) {
       safe(function () { activeOverlay.removeFromSuperview(); });
       activeOverlay = null;
     }
     if (sheetWindow) {
+      safe(function () { sheetWindow.setUserInteractionEnabled_(false); });
+      safe(function () { sheetWindow.setAlpha_(0.0); });
       safe(function () { sheetWindow.setHidden_(true); });
+      safe(function () { sheetWindow.setFrame_([0, 0, 0, 0]); });
     }
   }
 
@@ -920,24 +1040,57 @@
     return makeLabel([x - 4, y - 3, 16, 20], "›", font(19, "reg"), pal.chevron, 2, 1);
   }
 
-  function makeGlassCircleBtn(frame, symNames, fallbackText, pal, onTap) {
-    var wrap = cls("UIView").alloc().initWithFrame_(frame);
-    applyContinuousRadius(wrap, frame[2] / 2);
-    wrap.setBackgroundColor_(pal.pillBg);
-    setBorder(wrap, 0.6, pal.cardBorder);
-
+  function makeGlassCircleBtn(frame, symNames, fallbackText, pal, tintCol, onTap) {
+    var wrap = makeLiquidGlassView(
+      frame,
+      frame[2] / 2,
+      pal.glassStyle,
+      pal.pillTint,
+      pal.pillBg,
+      pal.cardBorder,
+      true
+    );
     var btn = cls("UIButton").alloc().initWithFrame_([0, 0, frame[2], frame[3]]);
-    var img = symImage(symNames, 15);
+    var img = symImage(symNames, 14.5);
     if (img) {
       btn.setImage_forState_(img, 0);
-      btn.setTintColor_(pal.primaryText);
+      btn.setTintColor_(tintCol || pal.primaryText);
     } else {
       btn.setTitle_forState_(fallbackText, 0);
-      btn.setTitleColor_forState_(pal.primaryText, 0);
+      btn.setTitleColor_forState_(tintCol || pal.primaryText, 0);
     }
-    regTap(btn, onTap);
+    regTap(btn, function () {
+      fireHaptic(0);
+      pulseView(wrap);
+      onTap();
+    });
     wrap.addSubview_(btn);
     return wrap;
+  }
+
+  function makeRowBadge(x, y, symNames, bgCol, tintCol) {
+    var badge = cls("UIView").alloc().initWithFrame_([x, y, 30, 30]);
+    applyContinuousRadius(badge, 8.5);
+    badge.setBackgroundColor_(bgCol);
+    var img = symImage(symNames, 14.5);
+    if (img) {
+      var iv = cls("UIImageView").alloc().initWithFrame_([6, 6, 18, 18]);
+      iv.setImage_(img);
+      iv.setTintColor_(tintCol);
+      iv.setContentMode_(1);
+      badge.addSubview_(iv);
+    }
+    return badge;
+  }
+
+  function makeMetaPill(x, y, text, textCol, bgCol, borderCol) {
+    var estW = Math.max(46, Math.min(116, Math.round(text.length * 6.8 + 18)));
+    var pill = cls("UIView").alloc().initWithFrame_([x, y, estW, 20]);
+    applyContinuousRadius(pill, 10);
+    pill.setBackgroundColor_(bgCol);
+    if (borderCol) setBorder(pill, 0.5, borderCol);
+    pill.addSubview_(makeLabel([4, 0, estW - 8, 20], text, font(11, "tab"), textCol, 1, 1, 4));
+    return { view: pill, width: estW };
   }
 
   function ensureUIControlHook() {
@@ -958,9 +1111,39 @@
     }
   }
 
+  function ensureScrollEndHook() {
+    if (scrollEndHooked) return;
+    scrollEndHooked = true;
+    var USV = cls("UIScrollView");
+    if (!USV) return;
+    var probe = safe(function () { return USV.alloc().init(); }, null);
+    if (!probe) return;
+    var endSels = [
+      "_scrollViewDidEndDeceleratingForDelegate",
+      "_scrollViewDidEndDraggingForDelegateWithDeceleration:"
+    ];
+    for (var i = 0; i < endSels.length; i++) {
+      var sel = endSels[i];
+      if (hasSel(probe, sel)) {
+        (function (s) {
+          hook("UIScrollView", s, function (self, orig) {
+            orig();
+            if (activeOverlay && activeScrollEndFn) {
+              var t = safe(function () { return self.tag(); }, 0);
+              if (t === DISMISS_SCROLL_TAG) {
+                activeScrollEndFn();
+              }
+            }
+          });
+        })(sel);
+      }
+    }
+  }
+
   function presentAppDataSheet(iconView, bid, preIconImg) {
     try {
       ensureUIControlHook();
+      ensureScrollEndHook();
       presentAppDataSheetImpl(iconView, bid, preIconImg);
     } catch (e) {
       log("[AppData] sheet error: " + String(e));
@@ -974,6 +1157,7 @@
     var data = gatherAppData(iconView, bid);
     if (!data.iconImage && preIconImg) data.iconImage = preIconImg;
     var pal = getPalette();
+    var ac = pal.accents;
 
     var sw = device.width || 393;
     var sh = device.height || 852;
@@ -981,36 +1165,80 @@
     if (!ensureSheetWindow(sw, sh)) return;
 
     var overlay = cls("UIView").alloc().initWithFrame_([0, 0, sw, sh]);
-    overlay.setBackgroundColor_(pal.scrim);
+    overlay.setBackgroundColor_(rgba(0, 0, 0, 0));
     activeOverlay = overlay;
 
-    // Backdrop tap-to-dismiss button
-    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh]);
-    regTap(bgBtn, dismissSheet);
-    overlay.addSubview_(bgBtn);
+    // Backdrop scrim (fades dynamically as you drag the sheet down)
+    var scrimView = cls("UIView").alloc().initWithFrame_([0, 0, sw, sh]);
+    scrimView.setBackgroundColor_(pal.scrim);
+    scrimView.setUserInteractionEnabled_(false);
+    overlay.addSubview_(scrimView);
 
-    // Floating iOS 27 Liquid Glass Sheet (inset 12pt, bottom 14pt, continuous squircle r=38)
-    var marginX = 12;
+    // Floating iOS 27 Liquid Glass Sheet geometry
+    var marginX = 10;
     var bottomGap = 14;
     var sheetW = sw - marginX * 2;
-    var sheetH = Math.min(Math.round(sh * 0.68), 590);
+    var sheetH = Math.min(Math.round(sh * 0.72), 620);
     var sheetY = sh - sheetH - bottomGap;
 
-    // Shadow wrapper (masksToBounds=false) so Liquid Glass card floats cleanly
-    var shadowWrap = cls("UIView").alloc().initWithFrame_([marginX, sheetY, sheetW, sheetH]);
+    // Full-screen backdrop tap button BEHIND dismissScroll (tapping above sheet dismisses)
+    var bgBtn = cls("UIButton").alloc().initWithFrame_([0, 0, sw, sh]);
+    bgBtn.setBackgroundColor_(rgba(0, 0, 0, 0));
+    overlay.addSubview_(bgBtn);
+
+    // Native 120Hz 2-page UIScrollView sized to EXACT sheet travel height (H = sheetH + bottomGap)
+    // pagingEnabled=true gives 100% native Apple springy snap-back (never stops halfway!) and zero dead space at bottom
+    var openOffset = sheetH + bottomGap;
+    var dismissScroll = cls("UIScrollView").alloc().initWithFrame_([0, sheetY, sw, openOffset]);
+    dismissScroll.setTag_(DISMISS_SCROLL_TAG);
+    dismissScroll.setBackgroundColor_(rgba(0, 0, 0, 0));
+    dismissScroll.setClipsToBounds_(false);
+    dismissScroll.setPagingEnabled_(true);
+    dismissScroll.setBounces_(true);
+    dismissScroll.setAlwaysBounceVertical_(true);
+    dismissScroll.setShowsVerticalScrollIndicator_(false);
+    dismissScroll.setShowsHorizontalScrollIndicator_(false);
+    safe(function () { dismissScroll.setDelaysContentTouches_(false); });
+    safe(function () { dismissScroll.setCanCancelContentTouches_(true); });
+    safe(function () { dismissScroll.setContentInsetAdjustmentBehavior_(2); });
+    dismissScroll.setContentSize_([sw, openOffset * 2]);
+    dismissScroll.setContentOffset_animated_([0, openOffset], false);
+    overlay.addSubview_(dismissScroll);
+
+    var isDismissing = false;
+    function smoothDismiss() {
+      if (isDismissing) return;
+      isDismissing = true;
+      var closingGen = myGen;
+      safe(function () { if (sheetWindow) sheetWindow.setUserInteractionEnabled_(false); });
+      safe(function () { dismissScroll.setUserInteractionEnabled_(false); });
+      safe(function () { dismissScroll.setContentOffset_animated_([0, 0], true); });
+      safe(function () { scrimView.setAlpha_(0.0); });
+      after(0.26, function () {
+        if (sheetGen === closingGen) dismissSheet();
+      });
+    }
+
+    regTap(bgBtn, function () {
+      fireHaptic(0);
+      smoothDismiss();
+    });
+
+    // Shadow wrapper on Page 1 (y = openOffset -> screen y = sheetY; Page 0 -> screen y = sh, completely off-screen)
+    var shadowWrap = cls("UIView").alloc().initWithFrame_([marginX, openOffset, sheetW, sheetH]);
     shadowWrap.setBackgroundColor_(rgba(0, 0, 0, 0));
     safe(function () {
       var sl = shadowWrap.layer();
       sl.setShadowColor_(rgba(0, 0, 0, 1).CGColor());
-      sl.setShadowOpacity_(0.28);
-      sl.setShadowRadius_(24);
-      sl.setShadowOffset_([0, 8]);
+      sl.setShadowOpacity_(0.34);
+      sl.setShadowRadius_(28);
+      sl.setShadowOffset_([0, 10]);
     });
-    overlay.addSubview_(shadowWrap);
+    dismissScroll.addSubview_(shadowWrap);
 
     var sheet = makeLiquidGlassView(
       [0, 0, sheetW, sheetH],
-      38,
+      40,
       pal.glassStyle,
       pal.sheetTint,
       pal.sheetFallbackBg,
@@ -1019,102 +1247,157 @@
     );
     shadowWrap.addSubview_(sheet);
 
+    // Subtle top-edge specular rim highlight
+    var rim = cls("UIView").alloc().initWithFrame_([36, 0.75, sheetW - 72, 0.75]);
+    rim.setBackgroundColor_(pal.topHighlight);
+    sheet.addSubview_(rim);
+
     // Top Liquid Glass grabber pill
-    var grabber = cls("UIView").alloc().initWithFrame_([Math.round((sheetW - 38) / 2), 9, 38, 4.5]);
+    var grabber = cls("UIView").alloc().initWithFrame_([Math.round((sheetW - 40) / 2), 9, 40, 4.5]);
     applyContinuousRadius(grabber, 2.25);
     grabber.setBackgroundColor_(pal.grabber);
     sheet.addSubview_(grabber);
 
-    // Floating glass toast pill
-    var toastLbl = makeLabel([18, sheetH - 48, sheetW - 36, 32], "", font(13, "med"), rgba(1, 1, 1, 1), 1, 1);
-    toastLbl.setBackgroundColor_(pal.toastBg);
-    applyContinuousRadius(toastLbl, 16);
-    setBorder(toastLbl, 0.5, pal.cardBorder);
-    toastLbl.setHidden_(true);
+    // Floating Liquid Glass toast pill with checkmark SF Symbol
+    var toastW = Math.min(sheetW - 44, 290);
+    var toastX = Math.round((sheetW - toastW) / 2);
+    var toastWrap = makeLiquidGlassView(
+      [toastX, sheetH - 52, toastW, 36],
+      18,
+      pal.glassStyle,
+      pal.toastTint,
+      pal.toastBg,
+      pal.sheetBorder,
+      false
+    );
+    var toastIcon = symImage(["checkmark.circle.fill"], 15);
+    if (toastIcon) {
+      var tiv = cls("UIImageView").alloc().initWithFrame_([12, 9, 18, 18]);
+      tiv.setImage_(toastIcon);
+      tiv.setTintColor_(ac.green);
+      tiv.setContentMode_(1);
+      toastWrap.addSubview_(tiv);
+    }
+    var toastLbl = makeLabel([34, 0, toastW - 46, 36], "", font(13, "semi"), rgba(1, 1, 1, 0.98), 0, 1, 4);
+    toastWrap.addSubview_(toastLbl);
+    toastWrap.setHidden_(true);
 
     var toastSeq = 0;
     function showToast(msg) {
       toastSeq++;
       var mySeq = toastSeq;
-      toastLbl.setText_("  " + msg + "  ");
-      toastLbl.setHidden_(false);
-      after(1.6, function () {
+      toastLbl.setText_(msg);
+      toastWrap.setHidden_(false);
+      pulseView(toastWrap);
+      after(1.7, function () {
         if (sheetGen === myGen && toastSeq === mySeq && activeOverlay) {
-          safe(function () { toastLbl.setHidden_(true); });
+          safe(function () { toastWrap.setHidden_(true); });
         }
       });
     }
 
-    // ---- HEADER (height 94pt, starting below grabber) ----
-    var headerH = 96;
+    // ---- HEADER (height 114pt) ----
+    var headerH = 114;
     var header = cls("UIView").alloc().initWithFrame_([0, 0, sheetW, headerH]);
     sheet.addSubview_(header);
 
-    // 58x58 Continuous-Curve App Icon
-    var iconBox = cls("UIImageView").alloc().initWithFrame_([18, 22, 58, 58]);
-    applyContinuousRadius(iconBox, 14);
+    // 64x64 Continuous-Curve App Icon with soft elevation shadow
+    var iconShadow = cls("UIView").alloc().initWithFrame_([18, 24, 64, 64]);
+    iconShadow.setBackgroundColor_(rgba(0, 0, 0, 0));
+    safe(function () {
+      var il = iconShadow.layer();
+      il.setShadowColor_(rgba(0, 0, 0, 1).CGColor());
+      il.setShadowOpacity_(0.28);
+      il.setShadowRadius_(10);
+      il.setShadowOffset_([0, 4]);
+    });
+    var iconBox = cls("UIImageView").alloc().initWithFrame_([0, 0, 64, 64]);
+    applyContinuousRadius(iconBox, 15.5);
     setBorder(iconBox, 0.5, pal.cardBorder);
     iconBox.setBackgroundColor_(pal.wellBg);
     if (data.iconImage) {
       safe(function () { iconBox.setImage_(data.iconImage); });
     } else {
-      var fallbackSym = symImage(["app.fill"], 26);
+      var fallbackSym = symImage(["app.fill"], 28);
       if (fallbackSym) {
         iconBox.setImage_(fallbackSym);
         iconBox.setTintColor_(pal.actionIconTint);
         iconBox.setContentMode_(4);
       }
     }
-    header.addSubview_(iconBox);
+    iconShadow.addSubview_(iconBox);
+    header.addSubview_(iconShadow);
 
-    // Top-right Liquid Glass circular buttons: Close (X) and optional App Store
-    var rightX = sheetW - 18 - 32;
-    var closePill = makeGlassCircleBtn([rightX, 22, 32, 32], ["xmark"], "✕", pal, dismissSheet);
+    // Top-right real Liquid Glass circular buttons: Close (X) and optional App Store
+    var rightX = sheetW - 18 - 34;
+    var closePill = makeGlassCircleBtn([rightX, 24, 34, 34], ["xmark"], "✕", pal, pal.primaryText, smoothDismiss);
     header.addSubview_(closePill);
-    var rightReserve = 18 + 32 + 10;
+    var rightReserve = 18 + 34 + 10;
 
     if (data.hasAppStoreApp) {
-      var asX = rightX - 38;
-      var asPill = makeGlassCircleBtn([asX, 22, 32, 32], ["bag.fill", "arrow.up.right.square"], "↗", pal, function () {
+      var asX = rightX - 42;
+      var asPill = makeGlassCircleBtn([asX, 24, 34, 34], ["bag.fill", "arrow.up.right.square"], "↗", pal, ac.blue, function () {
         dismissSheet();
         openURLString("itms-apps://apps.apple.com/app/id" + data.itemID);
       });
       header.addSubview_(asPill);
-      rightReserve += 38;
+      rightReserve += 42;
     }
 
-    var textX = 88;
+    var textX = 94;
     var textW = Math.max(80, sheetW - textX - rightReserve);
 
-    // App Name (17pt semibold, tap to copy)
-    var nameLbl = makeLabel([textX, 22, textW, 22], data.name, font(17, "semi"), pal.primaryText, 0, 1, 4);
+    // App Name (19pt bold, tap to copy — leaves top 28pt grabber strip 100% button-free for easy swipe)
+    var nameLbl = makeLabel([textX, 26, textW, 23], data.name, font(19, "bold"), pal.primaryText, 0, 1, 4);
     header.addSubview_(nameLbl);
-    var nameBtn = cls("UIButton").alloc().initWithFrame_([textX, 20, textW, 24]);
+    var nameBtn = cls("UIButton").alloc().initWithFrame_([textX, 28, textW, 21]);
     regTap(nameBtn, function () {
+      fireHaptic(0);
+      pulseView(nameLbl);
       copyText(data.name);
       showToast("Copied App Name");
     });
     header.addSubview_(nameBtn);
 
-    // Bundle Identifier (13pt, tap to copy)
-    var bidLbl = makeLabel([textX, 45, textW, 18], data.bid, font(13, "reg"), pal.secondaryText, 0, 1, 4);
+    // Bundle Identifier (12.5pt mono, tap to copy)
+    var bidLbl = makeLabel([textX, 48, sheetW - textX - 18, 17], data.bid, font(12.5, "mono"), pal.secondaryText, 0, 1, 4);
     header.addSubview_(bidLbl);
-    var bidBtn = cls("UIButton").alloc().initWithFrame_([textX, 44, textW, 20]);
+    var bidBtn = cls("UIButton").alloc().initWithFrame_([textX, 46, sheetW - textX - 18, 20]);
     regTap(bidBtn, function () {
+      fireHaptic(0);
+      pulseView(bidLbl);
       copyText(data.bid);
-      bidLbl.setText_("Copied");
+      bidLbl.setText_("Copied to Clipboard");
       showToast("Copied Bundle ID");
-      after(1.2, function () {
+      after(1.3, function () {
         if (sheetGen === myGen && activeOverlay) safe(function () { bidLbl.setText_(data.bid); });
       });
     });
     header.addSubview_(bidBtn);
 
-    // Version — Disk Usage
-    var diskStr = data.staticBytes > 0 ? formatBytes(data.staticBytes) : "N/A";
-    var verText = data.version + "  —  " + diskStr;
-    var verLbl = makeLabel([textX, 64, textW, 16], verText, font(12.5, "reg"), pal.secondaryText, 0, 1, 4);
-    header.addSubview_(verLbl);
+    // Metadata Pills Row: Version, App Size, Source Type
+    var px = textX;
+    var py = 71;
+    var verPillText = (data.version && data.version !== "N/A") ? ("v" + data.version) : "v—";
+    var p1 = makeMetaPill(px, py, verPillText, pal.primaryText, pal.metaPillBg, pal.cardBorder);
+    header.addSubview_(p1.view);
+    px += p1.width + 6;
+
+    if (data.staticBytes > 0) {
+      var p2 = makeMetaPill(px, py, formatBytes(data.staticBytes), pal.secondaryText, pal.metaPillBg, pal.cardBorder);
+      if (px + p2.width < sheetW - 14) {
+        header.addSubview_(p2.view);
+        px += p2.width + 6;
+      }
+    }
+
+    var badgeLabel = data.isSystemApp ? "System" : (data.hasAppStoreApp ? "App Store" : "Sideloaded");
+    var badgeFg = data.isSystemApp ? pal.secondaryText : (data.hasAppStoreApp ? ac.blue : ac.purple);
+    var badgeBg = data.isSystemApp ? pal.metaPillBg : (data.hasAppStoreApp ? ac.blueBg : ac.purpleBg);
+    var p3 = makeMetaPill(px, py, badgeLabel, badgeFg, badgeBg, null);
+    if (px + p3.width < sheetW - 12) {
+      header.addSubview_(p3.view);
+    }
 
     header.addSubview_(makeSeparator(18, headerH - 0.5, sheetW - 36, pal));
 
@@ -1125,21 +1408,21 @@
     moreScroll.setHidden_(true);
     sheet.addSubview_(mainScroll);
     sheet.addSubview_(moreScroll);
-    sheet.addSubview_(toastLbl);
+    sheet.addSubview_(toastWrap);
 
     var cardX = 14;
     var cardW = sheetW - cardX * 2;
 
     function makeGlassCard(yPos, h) {
       var card = cls("UIView").alloc().initWithFrame_([cardX, yPos, cardW, h]);
-      applyContinuousRadius(card, 22);
+      applyContinuousRadius(card, 24);
       card.setBackgroundColor_(pal.cardBg);
-      setBorder(card, 0.6, pal.cardBorder);
+      setBorder(card, 0.65, pal.cardBorder);
       return card;
     }
 
     // ===================== PAGE 1: MAIN VIEW =====================
-    var y = 10;
+    var y = 12;
 
     function addSectionLabel(scroll, title) {
       var h = makeLabel([22, y, sheetW - 44, 16], title.toUpperCase(), font(11.5, "semi"), pal.headerText, 0, 1);
@@ -1150,12 +1433,12 @@
     // --- Section 1: MANAGE ---
     addSectionLabel(mainScroll, "Manage");
 
-    var barH = 98;
+    var barH = 100;
     var moreRowH = 46;
     var manageCard = makeGlassCard(y, barH + moreRowH);
     mainScroll.addSubview_(manageCard);
 
-    var colW = cardW / 5;
+    var colW = cardW / 4;
     var clearDataConfirm = false;
     var offloadConfirm = false;
 
@@ -1166,31 +1449,40 @@
       if (isDisabled) cell.setAlpha_(0.38);
       manageCard.addSubview_(cell);
 
-      // Circular Liquid Glass icon well (38x38)
-      var well = cls("UIView").alloc().initWithFrame_([Math.round((w - 38) / 2), 10, 38, 38]);
-      applyContinuousRadius(well, 19);
-      well.setBackgroundColor_(pal.wellBg);
-      setBorder(well, 0.5, pal.cardBorder);
+      // Real Liquid Glass circular icon well (40x40, monochrome glass aesthetic)
+      var well = makeLiquidGlassView(
+        [Math.round((w - 40) / 2), 10, 40, 40],
+        20,
+        pal.glassStyle,
+        pal.pillTint,
+        pal.wellBg,
+        pal.cardBorder,
+        true
+      );
       cell.addSubview_(well);
 
       var img = symImage(iconNames, 17);
       if (img) {
-        var iv = cls("UIImageView").alloc().initWithFrame_([8, 8, 22, 22]);
+        var iv = cls("UIImageView").alloc().initWithFrame_([9, 9, 22, 22]);
         iv.setImage_(img);
         iv.setTintColor_(pal.actionIconTint);
         iv.setContentMode_(1);
         well.addSubview_(iv);
       }
 
-      var tLbl = makeLabel([2, 52, w - 4, 26], title, font(10.5, "med"), pal.primaryText, 1, 2);
+      var tLbl = makeLabel([2, 54, w - 4, 26], title, font(10.5, "med"), pal.primaryText, 1, 2);
       cell.addSubview_(tLbl);
 
-      var dLbl = makeLabel([2, 79, w - 4, 14], detail || "", font(10, "reg"), pal.secondaryText, 1, 1, 4);
+      var dLbl = makeLabel([2, 81, w - 4, 14], detail || "", font(10, "tab"), pal.secondaryText, 1, 1, 4);
       cell.addSubview_(dLbl);
 
       if (!isDisabled) {
         var btn = cls("UIButton").alloc().initWithFrame_([0, 0, w, barH]);
-        regTap(btn, function () { onTap(tLbl, dLbl); });
+        regTap(btn, function () {
+          fireHaptic(0);
+          pulseView(well);
+          onTap(tLbl, dLbl);
+        });
         cell.addSubview_(btn);
       }
       return { titleLbl: tLbl, detailLbl: dLbl };
@@ -1204,20 +1496,14 @@
       showToast("Badge cleared");
     });
 
-    // 2. Clear Caches
-    addActionBarItem(1, "Clear\nCaches", data.dataPath ? "Caches" : "0", ["trash", "xmark.bin"], !data.dataPath, function (tLbl, dLbl) {
-      var n = 0;
-      if (data.dataPath) {
-        n += deleteContentsOfDir(data.dataPath + "/Library/Caches");
-        n += deleteContentsOfDir(data.dataPath + "/tmp");
-      }
-      dLbl.setText_("0 items");
-      showToast("Cleared caches (" + n + " items)");
-    });
+    // 2. Clear App Data (2-tap confirm)
+    var dataDetailStr = !data.dataPath
+      ? "0 B"
+      : (data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "0 B");
 
-    // 3. Clear App Data (2-tap confirm)
-    addActionBarItem(2, "Clear App\nData", data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "Data", ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
+    addActionBarItem(1, "Clear App\nData", dataDetailStr, ["exclamationmark.triangle", "trash.slash"], data.isSystemApp || !data.dataPath, function (tLbl, dLbl) {
       if (!clearDataConfirm) {
+        fireHaptic(1);
         clearDataConfirm = true;
         dLbl.setText_("Tap Again");
         dLbl.setTextColor_(pal.dangerRed);
@@ -1226,13 +1512,14 @@
           clearDataConfirm = false;
           if (sheetGen === myGen && activeOverlay) {
             safe(function () {
-              dLbl.setText_(data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "Data");
+              dLbl.setText_(data.dataSizeBytes > 0 ? formatBytes(data.dataSizeBytes) : "0 B");
               dLbl.setTextColor_(pal.secondaryText);
             });
           }
         });
         return;
       }
+      fireHaptic(1);
       clearDataConfirm = false;
       var n = 0;
       n += deleteContentsOfDir(data.dataPath + "/Library");
@@ -1255,8 +1542,8 @@
       showToast("App data cleared (" + n + " items)");
     });
 
-    // 4. Reset Permissions
-    addActionBarItem(3, "Reset\nPermissions", "Reset", ["hand.raised", "lock.open"], false, function (tLbl, dLbl) {
+    // 3. Reset Permissions
+    addActionBarItem(2, "Reset\nPermissions", "Reset", ["hand.raised", "lock.open"], false, function (tLbl, dLbl) {
       var ok = safe(function () {
         var CL = cls("CLLocationManager");
         if (CL && hasSel(CL, "setAuthorizationStatusByType:forBundleIdentifier:")) {
@@ -1269,9 +1556,10 @@
       showToast(ok ? "Permissions reset" : "Permissions reset attempted");
     });
 
-    // 5. Offload App (2-tap confirm)
-    addActionBarItem(4, "Offload\nApp", "", ["icloud.and.arrow.down", "arrow.down.app"], data.isSystemApp, function (tLbl, dLbl) {
+    // 4. Offload App (2-tap confirm)
+    addActionBarItem(3, "Offload\nApp", "", ["icloud.and.arrow.down", "arrow.down.app"], data.isSystemApp, function (tLbl, dLbl) {
       if (!offloadConfirm) {
+        fireHaptic(1);
         offloadConfirm = true;
         dLbl.setText_("Tap Again");
         dLbl.setTextColor_(pal.dangerRed);
@@ -1287,6 +1575,7 @@
         });
         return;
       }
+      fireHaptic(1);
       offloadConfirm = false;
       var ok = safe(function () {
         var IX = cls("IXAppInstallCoordinator");
@@ -1305,13 +1594,14 @@
       }
     });
 
-    // Hairline divider + More Info row inside the Manage glass card
-    manageCard.addSubview_(makeSeparator(14, barH, cardW - 28, pal));
+    // Hairline divider + clean More Info row (no row icon badges)
+    manageCard.addSubview_(makeSeparator(16, barH, cardW - 32, pal));
     manageCard.addSubview_(makeLabel([16, barH, cardW - 44, moreRowH], "More Info", font(15, "med"), pal.primaryText, 0, 1));
     manageCard.addSubview_(makeChevron(cardW - 24, barH + 16, pal));
     var moreBuilt = false;
     var miBtn = cls("UIButton").alloc().initWithFrame_([0, barH, cardW, moreRowH]);
     regTap(miBtn, function () {
+      fireHaptic(0);
       if (!moreBuilt) {
         moreBuilt = true;
         buildMoreInfoPage();
@@ -1333,11 +1623,15 @@
       for (var i = 0; i < rows.length; i++) {
         (function (row, idx) {
           var ry = idx * rowH;
-          card.addSubview_(makeLabel([16, ry + 8, cardW - 44, 19], row.title, font(14.5, "med"), pal.primaryText, 0, 1, 4));
-          card.addSubview_(makeLabel([16, ry + 29, cardW - 44, 16], row.path || "Unavailable", font(12.5, "reg"), pal.secondaryText, 0, 1, 5));
-          card.addSubview_(makeChevron(cardW - 24, ry + 20, pal));
-          var btn = cls("UIButton").alloc().initWithFrame_([0, ry, cardW, rowH]);
+          var rowWrap = cls("UIView").alloc().initWithFrame_([0, ry, cardW, rowH]);
+          card.addSubview_(rowWrap);
+          rowWrap.addSubview_(makeLabel([16, 8, cardW - 44, 19], row.title, font(14.5, "med"), pal.primaryText, 0, 1, 4));
+          rowWrap.addSubview_(makeLabel([16, 29, cardW - 44, 16], row.path || "Unavailable", font(12.5, "reg"), pal.secondaryText, 0, 1, 5));
+          rowWrap.addSubview_(makeChevron(cardW - 24, 20, pal));
+          var btn = cls("UIButton").alloc().initWithFrame_([0, 0, cardW, rowH]);
           regTap(btn, function () {
+            fireHaptic(0);
+            pulseView(rowWrap);
             if (!row.path) {
               showToast(row.title + " unavailable");
               return;
@@ -1350,7 +1644,7 @@
               showToast("Copied " + row.title + " path");
             }
           });
-          card.addSubview_(btn);
+          rowWrap.addSubview_(btn);
           if (idx < rows.length - 1) {
             card.addSubview_(makeSeparator(16, ry + rowH - 0.5, cardW - 32, pal));
           }
@@ -1375,32 +1669,41 @@
       addPathRowsCard(mainScroll, grpRows);
     }
 
-    y += 16;
-    mainScroll.setContentSize_([sheetW, Math.max(y, bodyH + 1)]);
+    y += 18;
+    var mainNeedsScroll = y > bodyH + 12;
+    mainScroll.setContentSize_([sheetW, mainNeedsScroll ? y : bodyH]);
+    safe(function () { mainScroll.setScrollEnabled_(mainNeedsScroll); });
+    safe(function () { mainScroll.setDelaysContentTouches_(false); });
 
     // ===================== PAGE 2: MORE INFO VIEW (lazy-loaded) =====================
     function buildMoreInfoPage() {
       var mi = loadMoreInfo(data);
-      var my = 10;
+      var my = 12;
 
-      // Liquid Glass Back pill
-      var backWrap = cls("UIView").alloc().initWithFrame_([14, my, 82, 32]);
-      applyContinuousRadius(backWrap, 16);
-      backWrap.setBackgroundColor_(pal.pillBg);
-      setBorder(backWrap, 0.6, pal.cardBorder);
-      var backBtn = cls("UIButton").alloc().initWithFrame_([0, 0, 82, 32]);
+      // Real Liquid Glass Back pill
+      var backWrap = makeLiquidGlassView(
+        [14, my, 86, 34],
+        17,
+        pal.glassStyle,
+        pal.pillTint,
+        pal.pillBg,
+        pal.cardBorder,
+        true
+      );
+      var backBtn = cls("UIButton").alloc().initWithFrame_([0, 0, 86, 34]);
       backBtn.setTitle_forState_("‹ Back", 0);
       backBtn.setTitleColor_forState_(pal.tintBlue, 0);
       safe(function () { backBtn.titleLabel().setFont_(font(14.5, "semi")); });
       regTap(backBtn, function () {
+        fireHaptic(0);
         moreScroll.setHidden_(true);
         mainScroll.setHidden_(false);
       });
       backWrap.addSubview_(backBtn);
       moreScroll.addSubview_(backWrap);
 
-      moreScroll.addSubview_(makeLabel([96, my, sheetW - 192, 32], "More Info", font(15.5, "semi"), pal.primaryText, 1, 1));
-      my += 44;
+      moreScroll.addSubview_(makeLabel([100, my, sheetW - 200, 34], "More Info", font(16, "bold"), pal.primaryText, 1, 1));
+      my += 48;
 
       function addMoreSectionLabel(title) {
         moreScroll.addSubview_(makeLabel([22, my, sheetW - 44, 16], title.toUpperCase(), font(11.5, "semi"), pal.headerText, 0, 1));
@@ -1408,20 +1711,24 @@
       }
 
       function addKVCard(pairs) {
-        var rh = 44;
+        var rh = 46;
         var card = makeGlassCard(my, pairs.length * rh);
         moreScroll.addSubview_(card);
         for (var i = 0; i < pairs.length; i++) {
           (function (p, idx) {
             var ry = idx * rh;
-            card.addSubview_(makeLabel([16, ry, cardW * 0.56, rh], p.k, font(14, "med"), pal.primaryText, 0, 1, 4));
-            card.addSubview_(makeLabel([cardW * 0.56, ry, cardW * 0.44 - 16, rh], p.v, font(14, "reg"), pal.secondaryText, 2, 1, 4));
-            var btn = cls("UIButton").alloc().initWithFrame_([0, ry, cardW, rh]);
+            var rowWrap = cls("UIView").alloc().initWithFrame_([0, ry, cardW, rh]);
+            card.addSubview_(rowWrap);
+            rowWrap.addSubview_(makeLabel([16, 0, cardW * 0.56, rh], p.k, font(14.5, "med"), pal.primaryText, 0, 1, 4));
+            rowWrap.addSubview_(makeLabel([cardW * 0.56, 0, cardW * 0.44 - 16, rh], p.v, font(14, "tab"), pal.secondaryText, 2, 1, 4));
+            var btn = cls("UIButton").alloc().initWithFrame_([0, 0, cardW, rh]);
             regTap(btn, function () {
+              fireHaptic(0);
+              pulseView(rowWrap);
               copyText(p.v);
               showToast("Copied " + p.k);
             });
-            card.addSubview_(btn);
+            rowWrap.addSubview_(btn);
             if (idx < pairs.length - 1) {
               card.addSubview_(makeSeparator(16, ry + rh - 0.5, cardW - 32, pal));
             }
@@ -1433,19 +1740,23 @@
       function addStringListCard(title, items) {
         if (!items || items.length === 0) return;
         addMoreSectionLabel(title + " (" + items.length + ")");
-        var rh = 40;
+        var rh = 42;
         var card = makeGlassCard(my, items.length * rh);
         moreScroll.addSubview_(card);
         for (var i = 0; i < items.length; i++) {
           (function (val, idx) {
             var ry = idx * rh;
-            card.addSubview_(makeLabel([16, ry, cardW - 32, rh], val, font(13, "reg"), pal.primaryText, 0, 1, 5));
-            var btn = cls("UIButton").alloc().initWithFrame_([0, ry, cardW, rh]);
+            var rowWrap = cls("UIView").alloc().initWithFrame_([0, ry, cardW, rh]);
+            card.addSubview_(rowWrap);
+            rowWrap.addSubview_(makeLabel([16, 0, cardW - 32, rh], val, font(12.5, "mono"), pal.primaryText, 0, 1, 5));
+            var btn = cls("UIButton").alloc().initWithFrame_([0, 0, cardW, rh]);
             regTap(btn, function () {
+              fireHaptic(0);
+              pulseView(rowWrap);
               copyText(val);
               showToast("Copied");
             });
-            card.addSubview_(btn);
+            rowWrap.addSubview_(btn);
             if (idx < items.length - 1) {
               card.addSubview_(makeSeparator(16, ry + rh - 0.5, cardW - 32, pal));
             }
@@ -1467,13 +1778,60 @@
       addStringListCard("Background Modes", mi.backgroundModes);
       addStringListCard("Entitlements", mi.entitlements);
 
-      my += 20;
+      my += 22;
       moreScroll.setContentSize_([sheetW, Math.max(my, bodyH + 1)]);
     }
 
-    // Show persistent window immediately without stealing keyWindow
+    // Show persistent window + smooth native 120Hz CoreAnimation spring entrance + haptic
+    sheetWindow.setFrame_([0, 0, sw, sh]);
+    sheetHost.setFrame_([0, 0, sw, sh]);
+    sheetWindow.setAlpha_(1.0);
+    sheetWindow.setUserInteractionEnabled_(true);
     sheetHost.addSubview_(overlay);
     sheetWindow.setHidden_(false);
+    animateSheetEntrance(scrimView, shadowWrap, sheetH);
+    fireHaptic(1);
+
+    function readScrollY() {
+      var b = safe(function () { return dismissScroll.bounds(); }, null);
+      if (b && b.length >= 2 && !isNaN(Number(b[1]))) return Number(b[1]);
+      var off = safe(function () { return dismissScroll.contentOffset(); }, null);
+      if (off && off.length >= 2 && !isNaN(Number(off[1]))) return Number(off[1]);
+      var lb = safe(function () { return dismissScroll.layer().bounds(); }, null);
+      if (lb && lb.length >= 2 && !isNaN(Number(lb[1]))) return Number(lb[1]);
+      return null;
+    }
+
+    function checkDismissState() {
+      if (sheetGen !== myGen || !activeOverlay) return true;
+      var oy = readScrollY();
+      if (oy === null) return false;
+      var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
+      safe(function () { scrimView.setAlpha_(a); });
+      if (oy <= 36) {
+        fireHaptic(0);
+        dismissSheet();
+        return true;
+      }
+      return false;
+    }
+
+    // Native SpringBoard scroll-end callback (wakes jinsb immediately when paging settles on Page 0)
+    activeScrollEndFn = function () {
+      if (!checkDismissState()) {
+        after(0.18, function () { checkDismissState(); });
+      }
+    };
+
+    // Backup recursive after(0.06) poller for live scrim fade & instant bottom close
+    var pollAlive = true;
+    stopDismissPoll = function () { pollAlive = false; };
+    function pollTick() {
+      if (!pollAlive || sheetGen !== myGen || !activeOverlay) return;
+      if (checkDismissState()) return;
+      after(0.06, pollTick);
+    }
+    after(0.06, pollTick);
     log("[AppData] presented Liquid Glass sheet for " + bid + " (" + sheetW + "x" + sheetH + ", mode=" + pal.mode + ")");
   }
 
