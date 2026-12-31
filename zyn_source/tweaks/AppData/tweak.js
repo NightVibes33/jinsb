@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.1.0";
+  var VER = "1.1.1";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -38,6 +38,28 @@
     if (typeof v === "string") return v;
     if (typeof v === "number" || typeof v === "boolean") return String(v);
     return safe(function () { return String(v.description()); }, "");
+  }
+
+  function cleanStr(s) {
+    if (!s || s === "(null)" || s === "<null>" || s === "null") return "";
+    return s;
+  }
+
+  function urlPath(u) {
+    if (!u) return "";
+    if (typeof u === "string") {
+      if (u.indexOf("file://") === 0) {
+        return safe(function () { return decodeURIComponent(u.replace(/^file:\/\//, "").replace(/\/+$/, "")); }, u.replace(/^file:\/\//, ""));
+      }
+      return cleanStr(u);
+    }
+    var p = safe(function () { return hasSel(u, "path") ? cleanStr(strVal(u.path())) : ""; }, "");
+    if (p) return p;
+    var s = safe(function () { return hasSel(u, "absoluteString") ? cleanStr(strVal(u.absoluteString())) : cleanStr(strVal(u)); }, "");
+    if (s && s.indexOf("file://") === 0) {
+      return safe(function () { return decodeURIComponent(s.replace(/^file:\/\//, "").replace(/\/+$/, "")); }, s.replace(/^file:\/\//, ""));
+    }
+    return s;
   }
 
   function numVal(v) {
@@ -342,7 +364,15 @@
 
   function getSBApplication(bid) {
     return safe(function () {
-      var ctrl = cls("SBApplicationController").sharedInstance();
+      var C = cls("SBApplicationController");
+      if (!C) return null;
+      var ctrl = null;
+      if (hasSel(C, "sharedInstanceIfExists")) {
+        ctrl = safe(function () { return C.sharedInstanceIfExists(); }, null);
+      }
+      if (!ctrl && hasSel(C, "sharedInstance")) {
+        ctrl = safe(function () { return C.sharedInstance(); }, null);
+      }
       if (ctrl && hasSel(ctrl, "applicationWithBundleIdentifier:")) {
         return ctrl.applicationWithBundleIdentifier_(bid);
       }
@@ -350,27 +380,101 @@
     }, null);
   }
 
-  function getIconImage(iconView) {
-    if (!iconView) return null;
-    var img = safe(function () {
-      if (hasSel(iconView, "iconImageView")) {
-        var iv = iconView.iconImageView();
-        if (iv && hasSel(iv, "contentsImage")) {
-          var ci = iv.contentsImage();
-          if (ci) return ci;
-        }
-        if (iv && hasSel(iv, "image")) {
-          var im = iv.image();
-          if (im) return im;
-        }
+  function getAppRecord(bid) {
+    var R = cls("LSApplicationRecord");
+    if (!R) return null;
+    var rec = safe(function () {
+      var a = R.alloc();
+      if (a && hasSel(a, "initWithBundleIdentifier:allowPlaceholder:error:")) {
+        return a.initWithBundleIdentifier_allowPlaceholder_error_(bid, true, 0);
       }
       return null;
     }, null);
-    if (img) return img;
+    if (!rec) {
+      rec = safe(function () {
+        var a = R.alloc();
+        if (a && hasSel(a, "initWithBundleIdentifier:error:")) {
+          return a.initWithBundleIdentifier_error_(bid, 0);
+        }
+        return null;
+      }, null);
+    }
+    return rec;
+  }
+
+  function scanContainerForBid(rootDir, bid, findAppSubdir) {
     return safe(function () {
-      if (hasSel(iconView, "iconImageSnapshot")) return iconView.iconImageSnapshot();
-      return null;
-    }, null);
+      var fm = cls("NSFileManager").defaultManager();
+      if (!fm || !fm.fileExistsAtPath_(rootDir)) return "";
+      var dirs = fm.contentsOfDirectoryAtPath_error_(rootDir, 0);
+      if (!dirs) return "";
+      var n = arrLen(dirs);
+      var NSDict = cls("NSDictionary");
+      for (var i = 0; i < n; i++) {
+        var sub = cleanStr(strVal(arrAt(dirs, i)));
+        if (!sub || sub.charAt(0) === ".") continue;
+        var base = rootDir + "/" + sub;
+        var metaPath = base + "/.com.apple.mobile_container_manager.metadata.plist";
+        var plist = safe(function () { return NSDict.dictionaryWithContentsOfFile_(metaPath); }, null);
+        if (!plist) continue;
+        var mid = cleanStr(strVal(dictGet(plist, "MCMMetadataIdentifier")));
+        if (mid !== bid) continue;
+        if (!findAppSubdir) return base;
+        var inner = fm.contentsOfDirectoryAtPath_error_(base, 0);
+        var ic = arrLen(inner);
+        for (var j = 0; j < ic; j++) {
+          var item = cleanStr(strVal(arrAt(inner, j)));
+          if (item && item.slice(-4) === ".app") return base + "/" + item;
+        }
+        return base;
+      }
+      return "";
+    }, "");
+  }
+
+  function getIconImage(iconView, bid) {
+    var img = null;
+    if (iconView) {
+      img = safe(function () {
+        if (hasSel(iconView, "iconImageView")) {
+          var iv = iconView.iconImageView();
+          if (iv && hasSel(iv, "contentsImage")) {
+            var ci = iv.contentsImage();
+            if (ci) return ci;
+          }
+          if (iv && hasSel(iv, "displayedImage")) {
+            var di = iv.displayedImage();
+            if (di) return di;
+          }
+          if (iv && hasSel(iv, "image")) {
+            var im = iv.image();
+            if (im) return im;
+          }
+        }
+        return null;
+      }, null);
+      if (img) return img;
+      img = safe(function () {
+        if (hasSel(iconView, "iconImageSnapshot")) return iconView.iconImageSnapshot();
+        return null;
+      }, null);
+      if (img) return img;
+    }
+    if (bid) {
+      var UIImage = cls("UIImage");
+      var sc = device.scale || 3;
+      if (UIImage && hasSel(UIImage, "_applicationIconImageForBundleIdentifier:format:scale:")) {
+        img = safe(function () {
+          return UIImage._applicationIconImageForBundleIdentifier_format_scale_(bid, 2, sc);
+        }, null);
+        if (img) return img;
+        img = safe(function () {
+          return UIImage._applicationIconImageForBundleIdentifier_format_scale_(bid, 0, sc);
+        }, null);
+        if (img) return img;
+      }
+    }
+    return null;
   }
 
   function getBadgeCount(sbApp) {
@@ -404,92 +508,216 @@
     safe(function () {
       var fm = cls("NSFileManager").defaultManager();
       if (!fm.fileExistsAtPath_(path)) return;
-      var items = fm.contentsOfDirectoryAtPath_error_(path, null);
+      var items = fm.contentsOfDirectoryAtPath_error_(path, 0);
       if (!items) return;
       var count = arrLen(items);
       for (var i = 0; i < count; i++) {
         var name = strVal(arrAt(items, i));
         if (!name || name === "." || name === "..") continue;
-        if (fm.removeItemAtPath_error_(path + "/" + name, null)) removed++;
+        if (fm.removeItemAtPath_error_(path + "/" + name, 0)) removed++;
       }
     });
     return removed;
   }
 
+  function extractGroupsFromDict(dict, outList, seen) {
+    if (!dict) return;
+    safe(function () {
+      var keys = dictKeys(dict);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (!k || seen[k]) continue;
+        var p = urlPath(dictGet(dict, k));
+        if (p) {
+          seen[k] = true;
+          outList.push({ id: k, path: p });
+        }
+      }
+    });
+  }
+
   function gatherAppData(iconView, bid) {
     var sbApp = getSBApplication(bid);
+    var sbInfo = safe(function () {
+      return (sbApp && hasSel(sbApp, "info")) ? sbApp.info() : null;
+    }, null);
+    var rec = getAppRecord(bid);
     var proxy = safe(function () {
       var P = cls("LSApplicationProxy");
       return P ? P.applicationProxyForIdentifier_(bid) : null;
     }, null);
 
-    var name = safe(function () {
-      if (sbApp && hasSel(sbApp, "displayName")) return strVal(sbApp.displayName());
-      return "";
-    }, "");
-    if (!name && proxy) {
-      name = safe(function () {
-        if (hasSel(proxy, "localizedName")) return strVal(proxy.localizedName());
-        return "";
+    // 1. Display Name: SBApplication -> SBApplicationInfo -> LSApplicationRecord -> LSApplicationProxy
+    var name = "";
+    if (!name && sbApp && hasSel(sbApp, "displayName")) {
+      name = safe(function () { return cleanStr(strVal(sbApp.displayName())); }, "");
+    }
+    if (!name && sbInfo && hasSel(sbInfo, "displayName")) {
+      name = safe(function () { return cleanStr(strVal(sbInfo.displayName())); }, "");
+    }
+    if (!name && rec && hasSel(rec, "localizedName")) {
+      name = safe(function () { return cleanStr(strVal(rec.localizedName())); }, "");
+    }
+    if (!name && proxy && hasSel(proxy, "localizedName")) {
+      name = safe(function () { return cleanStr(strVal(proxy.localizedName())); }, "");
+    }
+
+    // 2. Version & Internal Version
+    var shortVer = "";
+    var buildVer = "";
+    var sources = [rec, sbInfo, proxy];
+    for (var si = 0; si < sources.length; si++) {
+      var srcObj = sources[si];
+      if (!srcObj) continue;
+      if (!shortVer && hasSel(srcObj, "shortVersionString")) {
+        shortVer = safe(function () { return cleanStr(strVal(srcObj.shortVersionString())); }, "");
+      }
+      if (!buildVer && hasSel(srcObj, "bundleVersion")) {
+        buildVer = safe(function () { return cleanStr(strVal(srcObj.bundleVersion())); }, "");
+      }
+      if (!buildVer && hasSel(srcObj, "exactBundleVersion")) {
+        buildVer = safe(function () { return cleanStr(strVal(srcObj.exactBundleVersion())); }, "");
+      }
+    }
+
+    // 3. Bundle Path
+    var bundlePath = "";
+    if (!bundlePath && rec) {
+      bundlePath = safe(function () {
+        var u = hasSel(rec, "URL") ? rec.URL() : null;
+        if (!u && hasSel(rec, "bundleContainerURL")) u = rec.bundleContainerURL();
+        return urlPath(u);
       }, "");
     }
-    if (!name) name = bid;
-
-    var version = "N/A";
-    var internalVersion = "";
-    if (proxy) {
-      var sv = safe(function () { return hasSel(proxy, "shortVersionString") ? strVal(proxy.shortVersionString()) : ""; }, "");
-      var bv = safe(function () { return hasSel(proxy, "bundleVersion") ? strVal(proxy.bundleVersion()) : ""; }, "");
-      if (sv) version = sv;
-      else if (bv) version = bv;
-      internalVersion = bv;
+    if (!bundlePath && sbInfo) {
+      bundlePath = safe(function () {
+        var u = hasSel(sbInfo, "bundleURL") ? sbInfo.bundleURL() : null;
+        if (!u && hasSel(sbInfo, "bundleContainerURL")) u = sbInfo.bundleContainerURL();
+        return urlPath(u);
+      }, "");
+    }
+    if (!bundlePath && proxy) {
+      bundlePath = safe(function () {
+        var u = hasSel(proxy, "bundleURL") ? proxy.bundleURL() : null;
+        if (!u && hasSel(proxy, "bundleContainerURL")) u = proxy.bundleContainerURL();
+        return urlPath(u);
+      }, "");
+    }
+    if (!bundlePath && sbApp && hasSel(sbApp, "bundlePath")) {
+      bundlePath = safe(function () { return cleanStr(strVal(sbApp.bundlePath())); }, "");
+    }
+    if (!bundlePath) {
+      bundlePath = scanContainerForBid("/private/var/containers/Bundle/Application", bid, true);
     }
 
-    var bundlePath = safe(function () {
-      if (!proxy) return "";
-      var u = hasSel(proxy, "bundleURL") ? proxy.bundleURL() : null;
-      if (!u && hasSel(proxy, "bundleContainerURL")) u = proxy.bundleContainerURL();
-      return u ? strVal(u.path()) : "";
-    }, "");
+    // 4. Data Container Path
+    var dataPath = "";
+    if (!dataPath && rec && hasSel(rec, "dataContainerURL")) {
+      dataPath = safe(function () { return urlPath(rec.dataContainerURL()); }, "");
+    }
+    if (!dataPath && sbInfo) {
+      dataPath = safe(function () {
+        var u = hasSel(sbInfo, "dataContainerURL") ? sbInfo.dataContainerURL() : null;
+        if (!u && hasSel(sbInfo, "sandboxURL")) u = sbInfo.sandboxURL();
+        return urlPath(u);
+      }, "");
+    }
+    if (!dataPath && proxy && hasSel(proxy, "dataContainerURL")) {
+      dataPath = safe(function () { return urlPath(proxy.dataContainerURL()); }, "");
+    }
+    if (!dataPath && sbApp && hasSel(sbApp, "dataContainerPath")) {
+      dataPath = safe(function () { return cleanStr(strVal(sbApp.dataContainerPath())); }, "");
+    }
+    if (!dataPath) {
+      dataPath = scanContainerForBid("/private/var/mobile/Containers/Data/Application", bid, false);
+    }
 
-    var dataPath = safe(function () {
-      if (!proxy || !hasSel(proxy, "dataContainerURL")) return "";
-      var u = proxy.dataContainerURL();
-      return u ? strVal(u.path()) : "";
-    }, "");
+    // 5. Info.plist fallback for name / version
+    if (bundlePath && (!name || !shortVer || !buildVer)) {
+      safe(function () {
+        var plist = cls("NSDictionary").dictionaryWithContentsOfFile_(bundlePath + "/Info.plist");
+        if (!plist) return;
+        if (!name) {
+          name = cleanStr(strVal(dictGet(plist, "CFBundleDisplayName"))) ||
+                 cleanStr(strVal(dictGet(plist, "CFBundleName")));
+        }
+        if (!shortVer) shortVer = cleanStr(strVal(dictGet(plist, "CFBundleShortVersionString")));
+        if (!buildVer) buildVer = cleanStr(strVal(dictGet(plist, "CFBundleVersion")));
+      });
+    }
+    if (!name) name = bid;
+    var version = shortVer || buildVer || "N/A";
+    var internalVersion = buildVer || "";
 
+    // 6. App Groups
     var appGroups = [];
-    safe(function () {
-      if (!proxy || !hasSel(proxy, "groupContainerURLs")) return;
-      var dict = proxy.groupContainerURLs();
-      if (!dict) return;
-      var keys = dictKeys(dict);
-      for (var i = 0; i < keys.length; i++) {
-        var k = keys[i];
-        var u = dictGet(dict, k);
-        var p = u ? (typeof u === "string" ? u : safe(function () { return strVal(u.path()); }, strVal(u))) : "";
-        if (k && p) appGroups.push({ id: k, path: p });
-      }
+    var seenGroups = {};
+    if (rec && hasSel(rec, "groupContainerURLs")) {
+      extractGroupsFromDict(safe(function () { return rec.groupContainerURLs(); }, null), appGroups, seenGroups);
+    }
+    if (appGroups.length === 0 && proxy && hasSel(proxy, "groupContainerURLs")) {
+      extractGroupsFromDict(safe(function () { return proxy.groupContainerURLs(); }, null), appGroups, seenGroups);
+    }
+    if (appGroups.length > 1) {
       appGroups.sort(function (a, b) {
         return a.id.toLowerCase() < b.id.toLowerCase() ? -1 : 1;
       });
-    });
+    }
 
-    var staticBytes = safe(function () {
-      return (proxy && hasSel(proxy, "staticDiskUsage")) ? numVal(proxy.staticDiskUsage()) : 0;
-    }, 0);
-    var dynamicBytes = safe(function () {
-      return (proxy && hasSel(proxy, "dynamicDiskUsage")) ? numVal(proxy.dynamicDiskUsage()) : 0;
-    }, 0);
+    // 7. Disk Usage (LSApplicationRecord.diskUsage -> LSApplicationProxy)
+    var staticBytes = 0;
+    var dynamicBytes = 0;
+    if (rec && hasSel(rec, "diskUsage")) {
+      safe(function () {
+        var du = rec.diskUsage();
+        if (!du) return;
+        if (hasSel(du, "staticUsage")) staticBytes = numVal(du.staticUsage());
+        if (hasSel(du, "dynamicUsage")) dynamicBytes = numVal(du.dynamicUsage());
+      });
+    }
+    if (!staticBytes && proxy && hasSel(proxy, "staticDiskUsage")) {
+      staticBytes = safe(function () { return numVal(proxy.staticDiskUsage()); }, 0);
+    }
+    if (!dynamicBytes && proxy && hasSel(proxy, "dynamicDiskUsage")) {
+      dynamicBytes = safe(function () { return numVal(proxy.dynamicDiskUsage()); }, 0);
+    }
 
+    // 8. App Store Item ID & System App flag
+    var itemID = 0;
+    if (rec && hasSel(rec, "iTunesMetadata")) {
+      itemID = safe(function () {
+        var md = rec.iTunesMetadata();
+        return (md && hasSel(md, "storeItemIdentifier")) ? numVal(md.storeItemIdentifier()) : 0;
+      }, 0);
+    }
+    if (!itemID && proxy && hasSel(proxy, "itemID")) {
+      itemID = safe(function () { return numVal(proxy.itemID()); }, 0);
+    }
     var appStoreVendable = safe(function () {
-      return (proxy && hasSel(proxy, "isAppStoreVendable")) ? !!proxy.isAppStoreVendable() : false;
-    }, false);
-    var itemID = safe(function () {
-      return (proxy && hasSel(proxy, "itemID")) ? numVal(proxy.itemID()) : 0;
-    }, 0);
+      if (proxy && hasSel(proxy, "isAppStoreVendable")) return !!proxy.isAppStoreVendable();
+      return itemID > 0;
+    }, itemID > 0);
 
-    var isSystemApp = !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
+    var isSystemApp = safe(function () {
+      if (sbInfo && hasSel(sbInfo, "isSystemApplication")) return !!sbInfo.isSystemApplication();
+      if (rec && hasSel(rec, "applicationType")) return strVal(rec.applicationType()) === "System";
+      return !appStoreVendable && bundlePath.indexOf("/Applications/") !== -1;
+    }, false);
+
+    var iconImg = getIconImage(iconView, bid);
+
+    log("[AppData] probe " + bid +
+      " sb=" + (sbApp ? 1 : 0) +
+      " info=" + (sbInfo ? 1 : 0) +
+      " rec=" + (rec ? 1 : 0) +
+      " proxy=" + (proxy ? 1 : 0) +
+      " name=" + name +
+      " ver=" + version +
+      " bundle=" + (bundlePath ? "ok" : "none") +
+      " data=" + (dataPath ? "ok" : "none") +
+      " groups=" + appGroups.length +
+      " disk=" + staticBytes + "/" + dynamicBytes +
+      " icon=" + (iconImg ? 1 : 0));
 
     return {
       bid: bid,
@@ -507,9 +735,22 @@
       itemID: itemID,
       appStoreVendable: appStoreVendable,
       isSystemApp: isSystemApp,
-      iconImage: getIconImage(iconView),
+      iconImage: iconImg,
       sbApp: sbApp
     };
+  }
+
+  function extractEntitlementKeys(entObj) {
+    if (!entObj) return [];
+    var ks = dictKeys(entObj);
+    if (ks.length > 0) return ks;
+    // _LSLazyPropertyList on LSApplicationRecord may expose propertyList / dictionary
+    var inner = safe(function () {
+      if (hasSel(entObj, "propertyList")) return entObj.propertyList();
+      if (hasSel(entObj, "dictionary")) return entObj.dictionary();
+      return null;
+    }, null);
+    return inner ? dictKeys(inner) : [];
   }
 
   function loadMoreInfo(data) {
@@ -522,15 +763,28 @@
     var backgroundModes = [];
     var entitlements = [];
 
+    // Entitlements: LSApplicationRecord -> SBApplicationInfo -> LSApplicationProxy
     safe(function () {
-      var P = cls("LSApplicationProxy");
-      var proxy = P ? P.applicationProxyForIdentifier_(data.bid) : null;
-      if (proxy && hasSel(proxy, "entitlements")) {
-        var ent = proxy.entitlements();
-        if (ent) {
-          entitlements = dictKeys(ent).slice(0, 80);
-          entitlements.sort();
+      var rec = getAppRecord(data.bid);
+      if (rec && hasSel(rec, "entitlements")) {
+        entitlements = extractEntitlementKeys(rec.entitlements());
+      }
+      if (entitlements.length === 0 && data.sbApp && hasSel(data.sbApp, "info")) {
+        var info = data.sbApp.info();
+        if (info && hasSel(info, "entitlements")) {
+          entitlements = extractEntitlementKeys(info.entitlements());
         }
+      }
+      if (entitlements.length === 0) {
+        var P = cls("LSApplicationProxy");
+        var proxy = P ? P.applicationProxyForIdentifier_(data.bid) : null;
+        if (proxy && hasSel(proxy, "entitlements")) {
+          entitlements = extractEntitlementKeys(proxy.entitlements());
+        }
+      }
+      if (entitlements.length > 0) {
+        entitlements = entitlements.slice(0, 80);
+        entitlements.sort();
       }
     });
 
@@ -538,15 +792,15 @@
       safe(function () {
         var plist = cls("NSDictionary").dictionaryWithContentsOfFile_(data.bundlePath + "/Info.plist");
         if (!plist) return;
-        var minOS = dictGet(plist, "MinimumOSVersion");
-        if (minOS) minimumOSVersion = strVal(minOS);
-        var iv = dictGet(plist, "CFBundleVersion");
-        if (iv) internalVersion = strVal(iv);
-        var pv = dictGet(plist, "DTPlatformVersion");
-        if (pv) platformVersion = strVal(pv);
+        var minOS = cleanStr(strVal(dictGet(plist, "MinimumOSVersion")));
+        if (minOS) minimumOSVersion = minOS;
+        var iv = cleanStr(strVal(dictGet(plist, "CFBundleVersion")));
+        if (iv) internalVersion = iv;
+        var pv = cleanStr(strVal(dictGet(plist, "DTPlatformVersion")));
+        if (pv) platformVersion = pv;
         if (platformVersion === "N/A") {
-          var pb = dictGet(plist, "DTPlatformBuild");
-          if (pb) platformVersion = strVal(pb);
+          var pb = cleanStr(strVal(dictGet(plist, "DTPlatformBuild")));
+          if (pb) platformVersion = pb;
         }
         var urlTypes = dictGet(plist, "CFBundleURLTypes");
         var tc = arrLen(urlTypes);
@@ -986,7 +1240,7 @@
       n += deleteContentsOfDir(data.dataPath + "/tmp");
       safe(function () {
         cls("NSFileManager").defaultManager().createDirectoryAtPath_withIntermediateDirectories_attributes_error_(
-          data.dataPath + "/Library/Preferences", true, null, null
+          data.dataPath + "/Library/Preferences", true, null, 0
         );
       });
       safe(function () {
@@ -1037,7 +1291,7 @@
       var ok = safe(function () {
         var IX = cls("IXAppInstallCoordinator");
         if (IX && hasSel(IX, "demoteAppToPlaceholderWithBundleID:forReason:error:")) {
-          return !!IX.demoteAppToPlaceholderWithBundleID_forReason_error_(data.bid, 1, null);
+          return !!IX.demoteAppToPlaceholderWithBundleID_forReason_error_(data.bid, 1, 0);
         }
         return false;
       }, false);
