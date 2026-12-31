@@ -1,0 +1,32 @@
+{
+  "id": "com.nightvibes33.notodayview",
+  "name": "NoTodayView 📅",
+  "version": "1.0.2",
+  "author": "ZYN",
+  "section": "Home Screen",
+  "description": "Hard-stops swiping past Page 1 into Today View (zero left overscroll or Liquid Glass) on Home Screen and Lock Screen.",
+  "prefs": [
+    {
+      "key": "blockHomeScreen",
+      "title": "Block Home Screen left swipe & Today View",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "blockLockScreen",
+      "title": "Block Lock Screen Today View",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "hideTodayView",
+      "title": "Hide Today View overlay if loaded",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "kind": "note",
+      "title": "Hard-stops left swipe on Page 1 so Today View & Liquid Glass never trigger. Switch off anytime to restore."
+    }
+  ]
+}
