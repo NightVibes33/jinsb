@@ -1,61 +1,53 @@
 {
   "id": "com.nightvibes33.graviboard",
   "name": "Graviboard",
-  "version": "1.0.0",
-  "author": "ZYN",
-  "description": "Real-time 2D gravity & collision physics for your iOS 27 Home Screen icons — shake or tap Drop to break icons loose, tilt your iPhone to tumble them around, tap Pop to launch them, and 120Hz spring-snap them cleanly back into place.",
-  "section": "Tweaks",
+  "version": "1.1.0",
+  "author": "NightVibes33 (ZYN)",
+  "description": "Real-time 120Hz Home Screen icon gravity, collisions, tilt physics, and finger gravity powered by UIKit Dynamics (inspired by Graviboard & Kritanta's Gravitation). Shake or tap the Liquid Glass pill to drop icons; shake again, tap Reset, or swipe pages to spring them cleanly back into place.",
+  "minIOS": "16.0",
+  "icon": "icon.png",
   "prefs": [
     {
       "key": "shake",
-      "title": "Shake to Toggle",
-      "kind": "switch",
+      "type": "toggle",
+      "label": "Shake to Toggle Gravity",
       "default": true
     },
     {
       "key": "showPill",
-      "title": "Show Liquid Glass Pill",
-      "kind": "switch",
+      "type": "toggle",
+      "label": "Floating Liquid Glass Pill",
       "default": true
     },
     {
       "key": "tilt",
-      "title": "Tilt Gravity (Accelerometer)",
-      "kind": "switch",
+      "type": "toggle",
+      "label": "Tilt Gravity (Accelerometer)",
+      "default": true
+    },
+    {
+      "key": "fingerGravity",
+      "type": "toggle",
+      "label": "Finger Gravity (Touch Pull)",
       "default": true
     },
     {
       "key": "gravity",
-      "title": "Gravity Strength",
-      "kind": "choice",
-      "options": [
-        "Moon",
-        "Earth",
-        "Heavy"
-      ],
+      "type": "choice",
+      "label": "Gravity Strength",
+      "choices": ["Moon", "Earth", "Heavy"],
       "default": "Earth"
     },
     {
       "key": "bounce",
-      "title": "Bounciness",
-      "kind": "choice",
-      "options": [
-        "Low",
-        "Medium",
-        "Super Bouncy"
-      ],
+      "type": "choice",
+      "label": "Bounciness",
+      "choices": ["Low", "Medium", "Super Bouncy"],
       "default": "Medium"
     },
     {
-      "key": "includeDock",
-      "title": "Include Dock Icons",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "key": "note",
-      "title": "Icons never lose their real layout — shake again, swipe pages, or tap Reset to spring them back.",
-      "kind": "note"
+      "type": "note",
+      "label": "Shake your iPhone or tap the top-right Drop pill to let icons fall at 120Hz. Touch and drag to pull icons with Finger Gravity. Tap Reset, shake again, or swipe pages to spring icons back cleanly."
     }
   ]
 }
