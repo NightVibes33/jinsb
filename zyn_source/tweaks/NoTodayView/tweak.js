@@ -1,11 +1,14 @@
-// NoTodayView 1.0.2 - Hard-stops swiping past Page 1 into Today View
-// Fixes JS proxy identity comparison (uses Obj-C isEqual:) so Page 1 left pan is blocked at touch-down.
+// NoTodayView 1.0.5 - Native UIScrollView left contentInset + bounces=false lock
+// Keeps 1.0.4's keyboard/swipe-home safety (zero setBounces:/setCurrentPageIndex:/overlay gesture hooks)
+// while adding ONLY the one-time negative left contentInset clamp so rapid right->left->left stops at Page 1.
 
 let active = true;
 let loggedOnce = false;
-let loggedBlockOnce = false;
 const hookedList = [];
 const savedOverscroll = new Map();
+let savedBounces = null;
+let savedAlwaysBounceH = null;
+let savedInset = null;
 let cachedRootFolderView = null;
 let cachedRootScrollView = null;
 
@@ -109,6 +112,21 @@ function isRootScrollView(sv) {
   return false;
 }
 
+function getFirstPageOffsetX(rfv, sv) {
+  try {
+    if (rfv && sv && rfv.respondsToSelector_("firstIconPageIndex") && rfv.respondsToSelector_("minimumPageIndex")) {
+      const first = rfv.firstIconPageIndex();
+      const min = rfv.minimumPageIndex();
+      const bounds = sv.bounds();
+      const pageW = bounds ? bounds[2] : 0;
+      if (typeof first === "number" && typeof min === "number" && first > min && pageW > 0) {
+        return (first - min) * pageW;
+      }
+    }
+  } catch (e) {}
+  return 0;
+}
+
 function isOnFirstHomePage(scrollView) {
   const rfv = cachedRootFolderView || getRootFolderView();
   if (rfv) {
@@ -124,11 +142,35 @@ function isOnFirstHomePage(scrollView) {
   }
   try {
     const off = scrollView.contentOffset();
+    const minX = getFirstPageOffsetX(rfv, scrollView);
     if (off && typeof off[0] === "number") {
-      return off[0] <= 4;
+      return off[0] <= minX + 4;
     }
   } catch (e) {}
   return false;
+}
+
+function isRightwardHorizontalPan(gr, refView) {
+  if (!gr) return false;
+  try {
+    const panCls = cls("UIPanGestureRecognizer");
+    if (!panCls || !gr.isKindOfClass_(panCls)) return false;
+    const v = refView || gr.view();
+    if (!v) return false;
+    const vel = gr.velocityInView_(v);
+    const trans = gr.translationInView_(v);
+    const vx = vel ? vel[0] : 0;
+    const vy = vel ? vel[1] : 0;
+    const tx = trans ? trans[0] : 0;
+    const ty = trans ? trans[1] : 0;
+
+    if (vx < 0 || tx < 0) return false;
+    const strongRight = (tx > 5) || (vx > 35);
+    const clearlyHorizontal = (Math.abs(vx) > Math.abs(vy) * 1.15) || (Math.abs(tx) > Math.abs(ty) * 1.15);
+    return strongRight && clearlyHorizontal;
+  } catch (e) {
+    return false;
+  }
 }
 
 function setOverscrollMask(obj, key, block) {
@@ -167,43 +209,44 @@ function hideViewSafe(v, hide) {
   }
 }
 
-function disableOverlayController(ctrl, disable) {
-  if (!ctrl) return 0;
-  let hits = 0;
+function applyScrollBoundary(rfv, sv, block) {
+  if (!sv) return "no-sv";
+  let info = "";
   try {
-    if (disable && ctrl.respondsToSelector_("setPresentationProgress:")) {
-      ctrl.setPresentationProgress_(0.0);
-      hits++;
+    if (savedBounces === null) {
+      savedBounces = !!sv.bounces();
+      try { whenGone(sv, "setBounces:", savedBounces ? 1 : 0); } catch (e) {}
+    }
+    sv.setBounces_(block ? false : savedBounces);
+    info += "bounces=" + (block ? "0" : "1");
+  } catch (e) {}
+
+  try {
+    if (sv.respondsToSelector_("setAlwaysBounceHorizontal:")) {
+      if (savedAlwaysBounceH === null) {
+        savedAlwaysBounceH = !!sv.alwaysBounceHorizontal();
+        try { whenGone(sv, "setAlwaysBounceHorizontal:", savedAlwaysBounceH ? 1 : 0); } catch (e) {}
+      }
+      sv.setAlwaysBounceHorizontal_(block ? false : savedAlwaysBounceH);
     }
   } catch (e) {}
 
-  if (!!pref("hideTodayView")) {
-    for (const vSel of ["viewIfLoaded", "view", "backgroundView", "overlayView"]) {
-      try {
-        if (!ctrl.respondsToSelector_(vSel)) continue;
-        const v = ctrl.call(vSel);
-        if (v && hideViewSafe(v, disable)) hits++;
-      } catch (e) {}
-    }
-  }
-
-  for (const grSel of [
-    "presentationGestureRecognizer",
-    "panGestureRecognizer",
-    "dismissalGestureRecognizer",
-    "dismissTapGestureRecognizer"
-  ]) {
-    try {
-      if (!ctrl.respondsToSelector_(grSel)) continue;
-      const gr = ctrl.call(grSel);
-      if (gr && gr.respondsToSelector_("setEnabled:")) {
-        gr.setEnabled_(!disable);
-        try { whenGone(gr, "setEnabled:", 1); } catch (e) {}
-        hits++;
+  try {
+    const firstX = getFirstPageOffsetX(rfv, sv);
+    if (firstX > 0) {
+      if (savedInset === null) {
+        savedInset = sv.contentInset() || [0, 0, 0, 0];
       }
-    } catch (e) {}
-  }
-  return hits;
+      if (block) {
+        sv.setContentInset_([savedInset[0], -firstX, savedInset[2], savedInset[3]]);
+      } else {
+        sv.setContentInset_(savedInset);
+      }
+      info += ",insetL=" + (block ? -firstX : savedInset[1]);
+    }
+  } catch (e) {}
+
+  return info;
 }
 
 function apply(on) {
@@ -212,33 +255,14 @@ function apply(on) {
 
   refreshCachedRoot();
 
-  let overlayHits = 0;
   let hiddenViews = 0;
-
-  const ic = getIconController();
+  let scrollInfo = "n/a";
   const rfc = getRootFolderController();
   const rfv = cachedRootFolderView;
+  const sv = cachedRootScrollView;
 
-  const owners = [ic, rfc];
-  try {
-    if (ic && ic.respondsToSelector_("iconManager")) owners.push(ic.iconManager());
-  } catch (e) {}
-
-  const ctrlSels = [
-    "homeScreenOverlayController",
-    "todayViewOverlayController",
-    "leadingCustomViewController",
-    "todayViewController"
-  ];
-  for (const owner of owners) {
-    if (!owner) continue;
-    for (const sel of ctrlSels) {
-      try {
-        if (!owner.respondsToSelector_(sel)) continue;
-        const ctrl = owner.call(sel);
-        if (ctrl) overlayHits += disableOverlayController(ctrl, blockHome);
-      } catch (e) {}
-    }
+  if (sv) {
+    scrollInfo = applyScrollBoundary(rfv, sv, blockHome);
   }
 
   if (rfc) {
@@ -265,23 +289,10 @@ function apply(on) {
         if (lcv && hideViewSafe(lcv, blockHome && hideContainer)) hiddenViews++;
       }
     } catch (e) {}
-    if (blockHome) {
-      try {
-        if (rfv.respondsToSelector_("currentPageIndex") && rfv.respondsToSelector_("firstIconPageIndex")) {
-          const cur = rfv.currentPageIndex();
-          const first = rfv.firstIconPageIndex();
-          if (typeof cur === "number" && typeof first === "number" && cur < first) {
-            if (rfv.respondsToSelector_("setCurrentPageIndex:animated:")) {
-              rfv.setCurrentPageIndex_animated_(first, false);
-            }
-          }
-        }
-      } catch (e) {}
-    }
   }
 
   if (hideContainer) {
-    for (const vName of ["SBTodayView", "SBHomeScreenTodayView", "SBHomeScreenOverlayView"]) {
+    for (const vName of ["SBTodayView", "SBHomeScreenTodayView"]) {
       if (!cls(vName)) continue;
       for (const v of views(vName)) {
         if (hideViewSafe(v, blockHome)) hiddenViews++;
@@ -301,7 +312,7 @@ function apply(on) {
       } catch (e) {}
     }
     log(
-      "[NoTodayView] 1.0.2",
+      "[NoTodayView] 1.0.5",
       device.model,
       "iOS",
       device.system,
@@ -309,8 +320,8 @@ function apply(on) {
       hookedList.length,
       "pages:",
       pageInfo,
-      "overlay:",
-      overlayHits,
+      "scroll:",
+      scrollInfo,
       "hidden:",
       hiddenViews
     );
@@ -318,48 +329,21 @@ function apply(on) {
 }
 
 function installHooks() {
-  // 1. HARD STOP on Page 1 left-to-right pan (uses objEqual / UIPanGestureRecognizer check!)
+  // 1. Clean hard-stop ONLY on intentional rightward horizontal pan from Page 1
   safeHook("SBIconScrollView", "gestureRecognizerShouldBegin:", (self, orig, gr) => {
     if (active && !!pref("blockHomeScreen") && isRootScrollView(self)) {
       try {
         const pan = self.panGestureRecognizer();
-        const panCls = cls("UIPanGestureRecognizer");
-        const isPan = (pan && objEqual(gr, pan)) || (panCls && gr && gr.isKindOfClass_(panCls));
-        if (isPan && isOnFirstHomePage(self)) {
-          const vel = gr.velocityInView_(self);
-          const trans = gr.translationInView_(self);
-          const vx = vel ? vel[0] : 0;
-          const vy = vel ? vel[1] : 0;
-          const tx = trans ? trans[0] : 0;
-          const ty = trans ? trans[1] : 0;
-          const movingRight = (vx > 1) || (tx > 0.5);
-          const isHorizontal = (Math.abs(vx) >= Math.abs(vy) * 0.75) || (Math.abs(tx) >= Math.abs(ty) * 0.75);
-          if (movingRight && isHorizontal) {
-            if (!loggedBlockOnce) {
-              loggedBlockOnce = true;
-              log("[NoTodayView] hard-stopped Page 1 left swipe! vx:", Math.round(vx), "tx:", Math.round(tx));
-            }
-            return false;
-          }
+        if (pan && objEqual(gr, pan) && isOnFirstHomePage(self) && isRightwardHorizontalPan(gr, self)) {
+          return false;
         }
       } catch (e) {}
     }
     return orig(gr);
   });
 
-  // 2. Kill SBHomeScreenOverlayController Liquid Glass presentation completely
+  // 2. Block ONLY leading-side Today View presentation progress (never touches Spotlight/keyboard)
   for (const cName of ["SBHomeScreenOverlayController", "SBHRootSidebarController"]) {
-    safeHook(cName, "gestureRecognizerShouldBegin:", (self, orig, gr) => {
-      if (active && !!pref("blockHomeScreen")) return false;
-      return orig(gr);
-    });
-    safeHook(cName, "setPresentationProgress:", (self, orig, progress) => {
-      if (active && !!pref("blockHomeScreen") && progress > 0) {
-        orig(0.0);
-        return;
-      }
-      orig(progress);
-    });
     safeHook(cName, "setPresentationProgress:fromLeading:", (self, orig, progress, fromLeading) => {
       if (active && !!pref("blockHomeScreen") && fromLeading && progress > 0) {
         orig(0.0, fromLeading);
@@ -367,13 +351,9 @@ function installHooks() {
       }
       orig(progress, fromLeading);
     });
-    safeHook(cName, "presentAnimated:", (self, orig, animated) => {
-      if (active && !!pref("blockHomeScreen")) return;
-      orig(animated);
-    });
   }
 
-  // 3. Home Screen overscroll & leading custom view hooks
+  // 3. Home Screen overscroll & Today View flags
   for (const cName of ["SBRootFolderControllerConfiguration", "SBRootFolderController", "SBRootFolderView"]) {
     safeHook(cName, "ignoresOverscrollOnFirstPageOrientations", (self, orig) => {
       if (active && !!pref("blockHomeScreen")) return 0;
@@ -476,8 +456,4 @@ onPrefs(() => apply(active));
 onSwitch(state => {
   active = state;
   apply(active);
-});
-
-every(5, () => {
-  if (active) apply(true);
 });
