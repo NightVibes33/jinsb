@@ -1,5 +1,5 @@
-// Graviboard 2.1.0 — Pure 120Hz Home Screen icon gravity, tilt physics, Dock gravity & Zero-G mode
-// Built from scratch for iOS 27 (jinsb) on native UIKit Dynamics (UIDynamicAnimator).
+// Graviboard 2.2.0 — Full-screen 120Hz Home Screen icon gravity, tilt physics, Dock collisions & Zero-G mode
+// Built from scratch for iOS 27 (jinsb) using a unified UIView physics stage + UIKit Dynamics.
 // Zero floating pills, zero UIResponder _cmd-forwarding hooks.
 
 (function () {
@@ -11,25 +11,18 @@
   var scrolling = false;
   var activeController = null;
   var activeRoot = null;
-  var activeList = null;
-  var activeDock = null;
 
-  // UIKit Dynamics handles (page + optional dock)
-  var pageAnim = null;
-  var pageGrav = null;
-  var pageColl = null;
-  var pageItem = null;
+  // Unified physics stage & UIKit Dynamics handles
+  var stageOverlay = null;
+  var animator = null;
+  var gravityB = null;
+  var collisionB = null;
+  var itemB = null;
 
-  var dockAnim = null;
-  var dockGrav = null;
-  var dockColl = null;
-  var dockItem = null;
+  // Saved icon records: { view, parent, ox, oy }
+  var savedIcons = [];
 
-  // Saved resting centers: { view, ox, oy }
-  var savedPageIcons = [];
-  var savedDockIcons = [];
-
-  // CoreMotion & loop
+  // CoreMotion & timers
   var motionMgr = null;
   var loopStop = null;
   var smoothAx = 0;
@@ -85,7 +78,7 @@
     });
   }
 
-  // ---- Home Screen Discovery (iOS 27 verified, NoTodayView-safe) ----
+  // ---- Home Screen Discovery ----
   function getScreenWidth() {
     return safe(function () { return cls("UIScreen").mainScreen().bounds()[2] || 393; }, 393);
   }
@@ -139,22 +132,14 @@
   }
 
   function findCurrentIconList(root, controller) {
-    // 1. Authoritative pointer from SBRootFolderController
     if (controller && hasSel(controller, "currentIconListView")) {
       var clv = safe(function () { return controller.currentIconListView(); }, null);
-      if (clv && !safe(function () { return !!clv.isHidden(); }, true)) {
-        return clv;
-      }
+      if (clv && !safe(function () { return !!clv.isHidden(); }, true)) return clv;
     }
-    // 2. Authoritative pointer from SBRootFolderView
     if (root && hasSel(root, "currentIconListView")) {
       var rlv = safe(function () { return root.currentIconListView(); }, null);
-      if (rlv && !safe(function () { return !!rlv.isHidden(); }, true)) {
-        return rlv;
-      }
+      if (rlv && !safe(function () { return !!rlv.isHidden(); }, true)) return rlv;
     }
-    // 3. Coordinate-space fallback: convert each list view's bounds into root's window/root coordinates
-    //    (immune to NoTodayView insetL=-393 or wrapper views)
     if (!root) return null;
     var lists = safe(function () { return root.iconListViews(); }, null);
     if (!lists) return null;
@@ -162,7 +147,7 @@
     if (count === 0) return null;
 
     var sw = getScreenWidth();
-    var targetCenterX = sw * 0.5;
+    var targetCX = sw * 0.5;
     var best = null;
     var bestDist = 1e9;
     for (var i = 0; i < count; i++) {
@@ -171,10 +156,10 @@
       if (safe(function () { return !!lv.isHidden(); }, true)) continue;
       var b = safe(function () { return lv.bounds(); }, null);
       if (!b || b[2] < 100 || b[3] < 100) continue;
-      var rectInRoot = safe(function () { return lv.convertRect_toView_(b, root); }, null);
-      if (!rectInRoot || rectInRoot.length < 4) continue;
-      var cx = rectInRoot[0] + rectInRoot[2] * 0.5;
-      var dist = Math.abs(cx - targetCenterX);
+      var rInRoot = safe(function () { return lv.convertRect_toView_(b, root); }, null);
+      if (!rInRoot || rInRoot.length < 4) continue;
+      var cx = rInRoot[0] + rInRoot[2] * 0.5;
+      var dist = Math.abs(cx - targetCX);
       if (dist < bestDist) {
         bestDist = dist;
         best = lv;
@@ -198,12 +183,11 @@
     }, null);
   }
 
-  function collectIcons(container) {
-    var out = [];
-    if (!container) return out;
+  function collectIcons(container, out) {
+    if (!container) return;
     var SBIconView = cls("SBIconView");
     var subs = safe(function () { return container.subviews(); }, null);
-    if (!subs) return out;
+    if (!subs) return;
     var n = arrLen(subs);
     for (var i = 0; i < n; i++) {
       var v = arrAt(subs, i);
@@ -224,7 +208,6 @@
         out.push(v);
       }
     }
-    return out;
   }
 
   // ---- CoreMotion Accelerometer (Tilt + Shake) ----
@@ -260,44 +243,33 @@
     }, null);
   }
 
-  function applyGravityVector(grav, acc) {
-    if (!grav) return;
+  function updateGravityFromTilt(acc) {
+    if (!gravityB) return;
     if (boolPref("zeroG", false)) {
-      safe(function () { grav.setMagnitude_(0.0); });
+      safe(function () { gravityB.setMagnitude_(0.0); });
       return;
     }
     var mag = numPref("magnitude", 1.0, 0.1, 3.0);
     if (!boolPref("useTilt", true) || !acc) {
       safe(function () {
-        if (hasSel(grav, "setAngle:magnitude:")) {
-          grav.setAngle_magnitude_(Math.PI * 0.5, mag);
-        } else {
-          grav.setGravityDirection_([0, mag]);
-        }
+        gravityB.setAngle_(Math.PI * 0.5);
+        gravityB.setMagnitude_(mag);
       });
       return;
     }
-    // Smooth low-pass filter on accelerometer axes
+
     smoothAx = smoothAx * 0.48 + acc[0] * 0.52;
     smoothAy = smoothAy * 0.48 + acc[1] * 0.52;
 
     var gx = smoothAx;
     var gy = -smoothAy;
     var len = Math.sqrt(gx * gx + gy * gy);
-    if (len < 0.12) {
-      // Nearly flat on a desk: gentle downward pull
-      gx = 0;
-      gy = 0.45;
-      len = 0.45;
-    }
-    var angle = Math.atan2(gy, gx);
-    var scaledMag = mag * Math.min(1.5, Math.max(0.35, len * 1.25));
+    var angle = (len < 0.12) ? (Math.PI * 0.5) : Math.atan2(gy, gx);
+    var effMag = (len < 0.12) ? (mag * 0.45) : (mag * Math.min(1.4, Math.max(0.4, len * 1.2)));
+
     safe(function () {
-      if (hasSel(grav, "setAngle:magnitude:")) {
-        grav.setAngle_magnitude_(angle, scaledMag);
-      } else {
-        grav.setGravityDirection_([gx * mag, gy * mag]);
-      }
+      gravityB.setAngle_(angle);
+      gravityB.setMagnitude_(effMag);
     });
   }
 
@@ -313,8 +285,8 @@
     return false;
   }
 
-  // ---- UIKit Dynamics Engine ----
-  function applyItemBehaviorPrefs(itemB) {
+  // ---- Unified Full-Screen UIKit Dynamics Stage ----
+  function applyItemPrefs() {
     if (!itemB) return;
     var el = numPref("bounce", 0.35, 0.0, 1.0);
     var fr = numPref("friction", 0.12, 0.0, 1.0);
@@ -330,65 +302,6 @@
     });
   }
 
-  function buildDynamicsForContainer(container, icons, saveList) {
-    var AnimCls = cls("UIDynamicAnimator");
-    var GravCls = cls("UIGravityBehavior");
-    var CollCls = cls("UICollisionBehavior");
-    var ItemCls = cls("UIDynamicItemBehavior");
-    if (!AnimCls || !GravCls || !CollCls || !icons.length) return null;
-
-    for (var i = 0; i < icons.length; i++) {
-      var v = icons[i];
-      safe(function () {
-        var l = v.layer();
-        l.removeAnimationForKey_("gbSnapX");
-        l.removeAnimationForKey_("gbSnapY");
-        l.removeAnimationForKey_("gbSnapR");
-        v.setTransform_([1, 0, 0, 1, 0, 0]);
-      });
-      var c = safe(function () { return v.center(); }, [100, 100]);
-      saveList.push({ view: v, ox: c[0], oy: c[1] });
-    }
-
-    var anim = safe(function () { return AnimCls.alloc().initWithReferenceView_(container); }, null);
-    var grav = safe(function () { return GravCls.alloc().initWithItems_(icons); }, null);
-    var coll = safe(function () { return CollCls.alloc().initWithItems_(icons); }, null);
-    var itemB = ItemCls ? safe(function () { return ItemCls.alloc().initWithItems_(icons); }, null) : null;
-    if (!anim || !grav || !coll) return null;
-
-    safe(function () {
-      coll.setTranslatesReferenceBoundsIntoBoundary_(true);
-      coll.setCollisionMode_(3); // UICollisionBehaviorModeEverything
-    });
-
-    if (itemB) applyItemBehaviorPrefs(itemB);
-    applyGravityVector(grav, readAccel());
-
-    safe(function () { anim.addBehavior_(coll); });
-    if (itemB) safe(function () { anim.addBehavior_(itemB); });
-    safe(function () { anim.addBehavior_(grav); });
-
-    // Small initial nudge so icons tumble organically (and float right away in Zero-G)
-    if (itemB && hasSel(itemB, "addLinearVelocity:forItem:")) {
-      var isZero = boolPref("zeroG", false);
-      var rotOk = boolPref("allowsRotation", true);
-      var boost = isZero ? 220 : 95;
-      for (var k = 0; k < icons.length; k++) {
-        var iv = icons[k];
-        var vx = (Math.random() - 0.5) * boost;
-        var vy = isZero ? ((Math.random() - 0.5) * boost) : -(Math.random() * 40 + 8);
-        safe(function () {
-          itemB.addLinearVelocity_forItem_([vx, vy], iv);
-          if (rotOk && hasSel(itemB, "addAngularVelocity:forItem:")) {
-            itemB.addAngularVelocity_forItem_((Math.random() - 0.5) * (isZero ? 3.5 : 1.8), iv);
-          }
-        });
-      }
-    }
-
-    return { anim: anim, grav: grav, coll: coll, item: itemB };
-  }
-
   function startGravity(controller) {
     if (!enabled || active || scrolling) return;
     if (!isHomeScreenVisible()) return;
@@ -400,88 +313,166 @@
     var list = findCurrentIconList(root, activeController);
     if (!list) return;
 
-    var pageIcons = collectIcons(list);
-    if (!pageIcons.length) return;
+    var items = [];
+    collectIcons(list, items);
+    var pageCount = items.length;
+    if (boolPref("includeDock", false)) {
+      var dock = findDockIconList(root);
+      if (dock) collectIcons(dock, items);
+    }
+    if (!items.length) return;
 
-    savedPageIcons = [];
-    savedDockIcons = [];
+    var AnimCls = cls("UIDynamicAnimator");
+    var GravCls = cls("UIGravityBehavior");
+    var CollCls = cls("UICollisionBehavior");
+    var ItemCls = cls("UIDynamicItemBehavior");
+    var UIView = cls("UIView");
+    if (!AnimCls || !GravCls || !CollCls || !UIView) return;
 
-    var pDyn = buildDynamicsForContainer(list, pageIcons, savedPageIcons);
-    if (!pDyn) {
-      savedPageIcons = [];
+    // Create full-screen physics stage inside SBRootFolderView (above list & dock, non-blocking)
+    var rb = safe(function () { return root.bounds(); }, [0, 0, 393, 852]);
+    var overlay = safe(function () { return UIView.alloc().initWithFrame_(rb); }, null);
+    if (!overlay) return;
+    safe(function () {
+      overlay.setBackgroundColor_(cls("UIColor").clearColor());
+      overlay.setUserInteractionEnabled_(false);
+      overlay.setClipsToBounds_(false);
+      root.addSubview_(overlay);
+    });
+    whenGone(overlay, "removeFromSuperview", 0);
+
+    // Move icons onto the full-screen physics stage at their exact screen coordinates
+    savedIcons = [];
+    var stageItems = [];
+    for (var i = 0; i < items.length; i++) {
+      var v = items[i];
+      var parent = safe(function () { return v.superview(); }, null);
+      if (!parent) continue;
+      safe(function () {
+        var l = v.layer();
+        l.removeAnimationForKey_("gbSnapX");
+        l.removeAnimationForKey_("gbSnapY");
+        l.removeAnimationForKey_("gbSnapR");
+        v.setTransform_([1, 0, 0, 1, 0, 0]);
+      });
+      var origC = safe(function () { return v.center(); }, null);
+      if (!origC || origC.length < 2) continue;
+      var stageC = safe(function () { return parent.convertPoint_toView_(origC, overlay); }, origC);
+
+      savedIcons.push({ view: v, parent: parent, ox: origC[0], oy: origC[1] });
+      safe(function () {
+        overlay.addSubview_(v);
+        v.setCenter_(stageC);
+      });
+      stageItems.push(v);
+    }
+
+    if (!stageItems.length) {
+      safe(function () { overlay.removeFromSuperview(); });
       return;
     }
 
-    activeRoot = root;
-    activeList = list;
-    pageAnim = pDyn.anim;
-    pageGrav = pDyn.grav;
-    pageColl = pDyn.coll;
-    pageItem = pDyn.item;
+    var anim = safe(function () { return AnimCls.alloc().initWithReferenceView_(overlay); }, null);
+    var coll = safe(function () { return CollCls.alloc().initWithItems_(stageItems); }, null);
+    var grav = safe(function () { return GravCls.alloc().initWithItems_(stageItems); }, null);
+    var ib = ItemCls ? safe(function () { return ItemCls.alloc().initWithItems_(stageItems); }, null) : null;
 
-    if (boolPref("includeDock", false)) {
-      var dock = findDockIconList(root);
-      if (dock) {
-        var dIcons = collectIcons(dock);
-        if (dIcons.length) {
-          var dDyn = buildDynamicsForContainer(dock, dIcons, savedDockIcons);
-          if (dDyn) {
-            activeDock = dock;
-            dockAnim = dDyn.anim;
-            dockGrav = dDyn.grav;
-            dockColl = dDyn.coll;
-            dockItem = dDyn.item;
-          }
-        }
-      }
+    if (!anim || !coll || !grav) {
+      stageOverlay = overlay;
+      stopGravity(false);
+      return;
     }
 
-    active = true;
-    var lb = safe(function () { return list.bounds(); }, [0, 0, 0, 0]);
-    log(TAG + " active (" + savedPageIcons.length + " icons, " + savedDockIcons.length + " dock, bounds=" + Math.round(lb[2]) + "x" + Math.round(lb[3]) + ")");
-  }
+    safe(function () {
+      coll.setTranslatesReferenceBoundsIntoBoundary_(true);
+      coll.setCollisionMode_(3); // UICollisionBehaviorModeEverything
+    });
 
-  function bounceIcons() {
-    if (!active) return;
-    fireHaptic(1);
-    var rotOk = boolPref("allowsRotation", true);
-    function kick(itemB, list) {
-      if (!itemB || !list.length) return;
-      for (var i = 0; i < list.length; i++) {
-        var iv = list[i].view;
-        var vx = (Math.random() - 0.5) * 560;
-        var vy = -(Math.random() * 520 + 380);
-        var om = (Math.random() - 0.5) * 8.5;
+    stageOverlay = overlay;
+    animator = anim;
+    gravityB = grav;
+    collisionB = coll;
+    itemB = ib;
+    activeRoot = root;
+
+    applyItemPrefs();
+    updateGravityFromTilt(readAccel());
+
+    safe(function () { anim.addBehavior_(coll); });
+    if (ib) safe(function () { anim.addBehavior_(ib); });
+    safe(function () { anim.addBehavior_(grav); });
+
+    // Gentle initial scatter (or float impulse in Zero-G)
+    if (ib && hasSel(ib, "addLinearVelocity:forItem:")) {
+      var isZero = boolPref("zeroG", false);
+      var rotOk = boolPref("allowsRotation", true);
+      var boost = isZero ? 220 : 85;
+      for (var k = 0; k < stageItems.length; k++) {
+        var iv = stageItems[k];
+        var vx = (Math.random() - 0.5) * boost;
+        var vy = isZero ? ((Math.random() - 0.5) * boost) : -(Math.random() * 35 + 8);
         safe(function () {
-          if (hasSel(itemB, "addLinearVelocity:forItem:")) {
-            itemB.addLinearVelocity_forItem_([vx, vy], iv);
-          }
-          if (rotOk && hasSel(itemB, "addAngularVelocity:forItem:")) {
-            itemB.addAngularVelocity_forItem_(om, iv);
+          ib.addLinearVelocity_forItem_([vx, vy], iv);
+          if (rotOk && hasSel(ib, "addAngularVelocity:forItem:")) {
+            ib.addAngularVelocity_forItem_((Math.random() - 0.5) * (isZero ? 3.5 : 1.6), iv);
           }
         });
       }
     }
-    kick(pageItem, savedPageIcons);
-    kick(dockItem, savedDockIcons);
+
+    active = true;
+    log(TAG + " active (" + pageCount + " page, " + (stageItems.length - pageCount) + " dock, stage=" + Math.round(rb[2]) + "x" + Math.round(rb[3]) + ")");
   }
 
-  function restoreIconGroup(list, animated) {
-    if (!list.length) return;
+  function bounceIcons() {
+    if (!active || !itemB || !savedIcons.length) return;
+    fireHaptic(1);
+    var rotOk = boolPref("allowsRotation", true);
+    for (var i = 0; i < savedIcons.length; i++) {
+      var iv = savedIcons[i].view;
+      var vx = (Math.random() - 0.5) * 580;
+      var vy = -(Math.random() * 540 + 400);
+      var om = (Math.random() - 0.5) * 8.5;
+      safe(function () {
+        if (hasSel(itemB, "addLinearVelocity:forItem:")) {
+          itemB.addLinearVelocity_forItem_([vx, vy], iv);
+        }
+        if (rotOk && hasSel(itemB, "addAngularVelocity:forItem:")) {
+          itemB.addAngularVelocity_forItem_(om, iv);
+        }
+      });
+    }
+  }
+
+  function stopGravity(animated) {
+    var wasActive = active;
+    active = false;
+
+    if (animator) safe(function () { animator.removeAllBehaviors(); });
+    animator = null;
+    gravityB = null;
+    collisionB = null;
+    itemB = null;
+
     var SA = animated ? cls("CASpringAnimation") : null;
     var NSNum = animated ? cls("NSNumber") : null;
 
-    for (var i = 0; i < list.length; i++) {
-      var rec = list[i];
+    for (var i = 0; i < savedIcons.length; i++) {
+      var rec = savedIcons[i];
       var v = rec.view;
-      if (!v) continue;
+      var parent = rec.parent;
+      if (!v || !parent) continue;
       safe(function () {
-        var curC = v.center();
+        var curStageC = v.center();
         var curT = v.transform();
-        var dx = (curC && curC.length >= 2) ? (curC[0] - rec.ox) : 0;
-        var dy = (curC && curC.length >= 2) ? (curC[1] - rec.oy) : 0;
+        var curParentC = (stageOverlay && curStageC && curStageC.length >= 2)
+          ? safe(function () { return stageOverlay.convertPoint_toView_(curStageC, parent); }, [rec.ox, rec.oy])
+          : [rec.ox, rec.oy];
+        var dx = curParentC[0] - rec.ox;
+        var dy = curParentC[1] - rec.oy;
         var ang = (curT && curT.length >= 2) ? Math.atan2(curT[1], curT[0]) : 0;
 
+        parent.addSubview_(v);
         v.setTransform_([1, 0, 0, 1, 0, 0]);
         v.setCenter_([rec.ox, rec.oy]);
 
@@ -517,27 +508,14 @@
         }
       });
     }
-  }
 
-  function stopGravity(animated) {
-    var wasActive = active;
-    active = false;
+    if (stageOverlay) {
+      safe(function () { stageOverlay.removeFromSuperview(); });
+      stageOverlay = null;
+    }
 
-    if (pageAnim) safe(function () { pageAnim.removeAllBehaviors(); });
-    if (dockAnim) safe(function () { dockAnim.removeAllBehaviors(); });
-
-    pageAnim = null; pageGrav = null; pageColl = null; pageItem = null;
-    dockAnim = null; dockGrav = null; dockColl = null; dockItem = null;
-
-    restoreIconGroup(savedPageIcons, animated);
-    restoreIconGroup(savedDockIcons, animated);
-
-    savedPageIcons = [];
-    savedDockIcons = [];
+    savedIcons = [];
     activeRoot = null;
-    activeList = null;
-    activeDock = null;
-
     if (wasActive) log(TAG + " stopped (animated=" + !!animated + ")");
   }
 
@@ -549,7 +527,7 @@
     if (cls("SBRootFolderController")) {
       safe(function () {
         hook("SBRootFolderController", "viewDidAppear:", function (self, orig, animated) {
-          orig();
+          orig(animated);
           after(0.05, function () {
             scrolling = false;
             if (enabled && !active) startGravity(self);
@@ -559,7 +537,7 @@
 
       safe(function () {
         hook("SBRootFolderController", "viewWillDisappear:", function (self, orig, animated) {
-          orig();
+          orig(animated);
           after(0.01, function () {
             if (active) stopGravity(false);
           });
@@ -568,7 +546,7 @@
 
       safe(function () {
         hook("SBRootFolderController", "folderViewDidScroll:", function (self, orig, folderView) {
-          orig();
+          orig(folderView);
           if (active && !scrolling) {
             scrolling = true;
             after(0.01, function () { stopGravity(true); });
@@ -578,7 +556,7 @@
 
       safe(function () {
         hook("SBRootFolderController", "folderViewDidEndScrolling:", function (self, orig, folderView) {
-          orig();
+          orig(folderView);
           after(0.08, function () {
             scrolling = false;
             if (enabled && !active && isHomeScreenVisible()) {
@@ -603,8 +581,7 @@
         if (acc && detectShake(acc)) {
           bounceIcons();
         }
-        applyGravityVector(pageGrav, acc);
-        applyGravityVector(dockGrav, acc);
+        updateGravityFromTilt(acc);
 
         if (tickCount % 4 === 0) {
           if (!isHomeScreenVisible() || isRootEditing(activeRoot)) {
@@ -647,17 +624,11 @@
 
   onPrefChange(function () {
     if (active) {
-      applyItemBehaviorPrefs(pageItem);
-      applyItemBehaviorPrefs(dockItem);
-      var acc = readAccel();
-      applyGravityVector(pageGrav, acc);
-      applyGravityVector(dockGrav, acc);
-
-      var wantDock = boolPref("includeDock", false);
-      if ((wantDock && !dockAnim) || (!wantDock && dockAnim)) {
-        stopGravity(false);
-        scheduleRestart();
-      }
+      applyItemPrefs();
+      updateGravityFromTilt(readAccel());
+      // Restart cleanly if Include Dock changed
+      stopGravity(false);
+      scheduleRestart();
     } else if (isHomeScreenVisible()) {
       startGravity(activeController);
     }
@@ -671,5 +642,5 @@
     log(TAG + " unloaded");
   });
 
-  log(TAG + " loaded v2.1.0 (pure 120Hz UIKit Dynamics)");
+  log(TAG + " loaded v2.2.0 (full-screen 120Hz physics stage)");
 })();

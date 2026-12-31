@@ -1,10 +1,10 @@
 {
   "id": "com.nightvibes33.graviboard",
   "name": "Graviboard",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "author": "ZYN",
   "section": "Home Screen",
-  "description": "Pure 120Hz Home Screen icon gravity, collisions, tilt physics, Dock gravity, shake-to-bounce, Zero-G mode, and spring snap-back for iOS 27 — zero screen clutter.",
+  "description": "Pure 120Hz full-screen Home Screen icon gravity, collisions, tilt physics, unified Dock gravity, Shake to Bounce, Zero-G Float Mode, and spring snap-back for iOS 27.",
   "prefs": [
     {
       "key": "includeDock",
@@ -83,7 +83,7 @@
     },
     {
       "kind": "note",
-      "title": "Icons fall, collide, and slide with your phone's tilt automatically on the Home Screen. Shake to bounce them, swipe pages to spring them cleanly back, or toggle off anytime to restore."
+      "title": "Icons fall, collide, and slide across your full Home Screen with tilt physics. Shake to bounce them, swipe pages to spring them cleanly back, or toggle off anytime to restore."
     }
   ]
 }
