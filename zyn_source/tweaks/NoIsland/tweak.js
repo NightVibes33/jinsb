@@ -1,5 +1,6 @@
-// NoIsland 1.0.2 - hides the Dynamic Island windows, layers, pill, and curtain on iOS 27.0.1
-// until the next respring. Omits whenGone() intentionally so closing jinsb keeps it hidden.
+// NoIsland 1.0.6 - hides the Dynamic Island windows, layers, pill, and curtain on iOS 27.0.1
+// Zero hooks and zero background polling for jinsb 2.6+ [STAY] stability across lock/unlock.
+// Omits whenGone() intentionally so closing jinsb keeps it hidden.
 
 const CONTAINER_CLASSES = [
   "SBSystemApertureContainerView",
@@ -19,16 +20,23 @@ const WINDOW_CLASSES = [
 
 let active = true;
 let loggedOnce = false;
+let pendingReapply = false;
 
 function hideViewHard(view, hide) {
   if (!view) return;
-  try { view.setHidden_(hide); } catch (e) {}
-  try { view.setAlpha_(hide ? 0.0 : 1.0); } catch (e) {}
+  try {
+    if (Boolean(view.isHidden()) !== hide) view.setHidden_(hide);
+  } catch (e) {}
+  try {
+    const targetAlpha = hide ? 0.0 : 1.0;
+    if (Math.abs(Number(view.alpha()) - targetAlpha) > 0.001) view.setAlpha_(targetAlpha);
+  } catch (e) {}
   try {
     const layer = view.layer();
     if (layer) {
-      layer.setHidden_(hide);
-      layer.setOpacity_(hide ? 0.0 : 1.0);
+      if (Boolean(layer.isHidden()) !== hide) layer.setHidden_(hide);
+      const targetOpacity = hide ? 0.0 : 1.0;
+      if (Math.abs(Number(layer.opacity()) - targetOpacity) > 0.001) layer.setOpacity_(targetOpacity);
     }
   } catch (e) {}
 }
@@ -70,7 +78,11 @@ function apply(on) {
       }
       if (hideWindow || (!on && allowRestore)) {
         hideTree(w, hideWindow, 0);
-        try { w.setUserInteractionEnabled_(!hideWindow); } catch (e) {}
+        try {
+          if (Boolean(w.isUserInteractionEnabled()) !== !hideWindow) {
+            w.setUserInteractionEnabled_(!hideWindow);
+          }
+        } catch (e) {}
         try {
           const rvc = w.rootViewController();
           if (rvc && rvc.view()) hideTree(rvc.view(), hideWindow, 0);
@@ -97,52 +109,23 @@ function apply(on) {
 
   if (!loggedOnce) {
     loggedOnce = true;
-    log("[NoIsland] 1.0.2", device.model, "iOS", device.system,
+    log("[NoIsland] 1.0.6", device.model, "iOS", device.system,
         "windows:", hitWindows, "containers:", hitContainers, "curtains:", hitCurtains,
-        "hideWindow:", hideWindow);
+        "hideWindow:", hideWindow, "hooks: 0");
   }
 }
 
-function installGuardHooks() {
-  for (const name of WINDOW_CLASSES) {
-    if (!cls(name)) continue;
-    hook(name, "setHidden:", (self, orig, hidden) => {
-      if (active && !!pref("hideWindow")) { orig(true); return; }
-      orig(hidden);
-    });
-    hook(name, "setAlpha:", (self, orig, alpha) => {
-      if (active && !!pref("hideWindow")) { orig(0.0); return; }
-      orig(alpha);
-    });
-  }
-
-  for (const name of CONTAINER_CLASSES) {
-    if (!cls(name)) continue;
-    hook(name, "setHidden:", (self, orig, hidden) => {
-      if (active && (!!pref("hideContainer") || !!pref("hideWindow"))) { orig(true); return; }
-      orig(hidden);
-    });
-    hook(name, "setAlpha:", (self, orig, alpha) => {
-      if (active && (!!pref("hideContainer") || !!pref("hideWindow"))) { orig(0.0); return; }
-      orig(alpha);
-    });
-  }
-
-  for (const name of CURTAIN_CLASSES) {
-    if (!cls(name)) continue;
-    hook(name, "setHidden:", (self, orig, hidden) => {
-      if (active && (!!pref("hideCurtain") || !!pref("hideWindow"))) { orig(true); return; }
-      orig(hidden);
-    });
-    hook(name, "setAlpha:", (self, orig, alpha) => {
-      if (active && (!!pref("hideCurtain") || !!pref("hideWindow"))) { orig(0.0); return; }
-      orig(alpha);
-    });
-  }
+function scheduleReapply(delaySec) {
+  if (!active || pendingReapply) return;
+  pendingReapply = true;
+  after(delaySec, () => {
+    pendingReapply = false;
+    if (active) apply(true);
+  });
 }
 
-installGuardHooks();
 apply(active);
+scheduleReapply(1.5);
 
 onPrefs(() => apply(active));
 onSwitch(state => {
@@ -150,7 +133,8 @@ onSwitch(state => {
   apply(active);
 });
 
-// Re-apply every 2s in case SpringBoard rebuilds aperture layers on unlock/Live Activity
-every(2, () => {
-  if (active) apply(true);
-});
+// Re-apply safely after lock/unlock animations settle (no 2s background polling, no hooks)
+if (typeof onPost === "function") {
+  onPost("com.apple.springboard.lockstate", () => scheduleReapply(0.8));
+  onPost("com.apple.springboard.hasBlankedScreen", () => scheduleReapply(0.8));
+}

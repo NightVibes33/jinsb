@@ -1,4 +1,4 @@
-// CraneLite 1.0.13 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.14 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
 // Updates in 1.0.10: synchronous verified app termination via RBSTerminateRequest + FBProcessManager
@@ -6,7 +6,7 @@
 // so a running app can never overwrite another container mid-swap.
 
 (function () {
-  var VER = "1.0.13";
+  var VER = "1.0.14";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -27,6 +27,9 @@
   var isBusy = false;
   var uiControlHooked = false;
   var scrollEndHooked = false;
+  var actionTarget = null;
+  var activeDismissScroll = null;
+  var useNativeTarget = false;
   var sheetGen = 0;
 
   function safe(fn, fb) {
@@ -238,7 +241,11 @@
     if (nextTag >= TAG_MAX) nextTag = TAG_BASE + 1;
     activeHandlers[t] = fn;
     ctrl.setTag_(t);
-    ctrl.addTarget_action_forControlEvents_(ctrl, "layoutIfNeeded", 64);
+    if (useNativeTarget && actionTarget) {
+      ctrl.addTarget_action_forControlEvents_(actionTarget, "onTap:", 64);
+    } else {
+      ctrl.addTarget_action_forControlEvents_(ctrl, "layoutIfNeeded", 64);
+    }
     return t;
   }
 
@@ -1334,6 +1341,10 @@
     sheetGen++;
     activeHandlers = {};
     activeScrollEndFn = null;
+    if (activeDismissScroll) {
+      safe(function () { activeDismissScroll.setDelegate_(null); });
+      activeDismissScroll = null;
+    }
     if (activeOverlay) {
       safe(function () { activeOverlay.removeFromSuperview(); });
       activeOverlay = null;
@@ -1344,6 +1355,34 @@
       safe(function () { sheetWindow.setHidden_(true); });
       safe(function () { sheetWindow.setFrame_([0, 0, 0, 0]); });
     }
+  }
+
+  function ensureActionTarget() {
+    if (actionTarget) return true;
+    if (typeof newClass !== "function") return false;
+    return safe(function () {
+      var TargetCls = newClass("ZYNCraneLiteTarget", "NSObject", {
+        "onTap:": ["v24@0:8@16", function (self, orig, sender) {
+          if (!activeOverlay || !sender) return;
+          var t = safe(function () { return sender.tag(); }, 0);
+          if (t >= TAG_BASE && t < TAG_MAX && activeHandlers[t]) {
+            var fn = activeHandlers[t];
+            safe(fn);
+          }
+        }],
+        "scrollViewDidEndDecelerating:": ["v24@0:8@16", function (self, orig, sv) {
+          if (activeOverlay && activeScrollEndFn) safe(activeScrollEndFn);
+        }],
+        "scrollViewDidEndDragging:willDecelerate:": ["v28@0:8@16B24", function (self, orig, sv, willDecel) {
+          if (!willDecel && activeOverlay && activeScrollEndFn) safe(activeScrollEndFn);
+        }]
+      });
+      if (!TargetCls) return false;
+      actionTarget = TargetCls.alloc().init();
+      if (!actionTarget) return false;
+      useNativeTarget = true;
+      return true;
+    }, false);
   }
 
   function ensureUIControlHook() {
@@ -1395,8 +1434,10 @@
 
   // ---- Liquid Glass Sheet UI (synchronous open/tap/dismiss + native scroll-end hook) ----
   function presentContainersSheet(iconView, bid, initialToast) {
-    ensureUIControlHook();
-    ensureScrollEndHook();
+    if (!ensureActionTarget()) {
+      ensureUIControlHook();
+      ensureScrollEndHook();
+    }
     dismissSheet();
     var myGen = sheetGen;
 
@@ -1448,6 +1489,10 @@
     safe(function () { dismissScroll.setContentInsetAdjustmentBehavior_(2); });
     dismissScroll.setContentSize_([sw, openOffset * 2]);
     dismissScroll.setContentOffset_animated_([0, openOffset], false);
+    if (useNativeTarget && actionTarget) {
+      safe(function () { dismissScroll.setDelegate_(actionTarget); });
+      activeDismissScroll = dismissScroll;
+    }
     overlay.addSubview_(dismissScroll);
 
     var shadowWrap = cls("UIView").alloc().initWithFrame_([sheetX, openOffset, sheetW, sheetH]);

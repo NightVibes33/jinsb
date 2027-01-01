@@ -1,10 +1,11 @@
 {
   "id": "com.nightvibes33.noisland",
   "name": "NoIslandActivities 🏝️",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "author": "ZYN",
   "section": "System",
   "description": "Disables Dynamic Island Live Activities and expanding Island pop-ups on iOS 27 until the next respring.",
+  "changelog": "1.0.6: Removed all setHidden:/setAlpha: hooks and 2s background polling timer to fix lock/unlock SpringBoard crashes on jinsb 2.6 [STAY]; now re-applies cleanly after screen wake/lock settles.",
   "prefs": [
     {
       "key": "hideWindow",

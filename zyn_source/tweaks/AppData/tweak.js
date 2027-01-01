@@ -4,7 +4,7 @@
 // MANAGE (5-button Liquid Glass action bar + More Info page), CONTAINERS (Bundle, Data), APP GROUPS.
 
 (function () {
-  var VER = "1.2.7";
+  var VER = "1.2.8";
   var ITEM_TYPE = "com.nightvibes33.appdata.open";
   var TAG_BASE = 773100;
   var TAG_MAX = 773999;
@@ -18,6 +18,9 @@
   var lastTapMs = 0;
   var uiControlHooked = false;
   var scrollEndHooked = false;
+  var actionTarget = null;
+  var activeDismissScroll = null;
+  var useNativeTarget = false;
   var DISMISS_SCROLL_TAG = 773998;
   var activeScrollEndFn = null;
   var stopDismissPoll = null;
@@ -330,7 +333,11 @@
     if (nextTag >= TAG_MAX) nextTag = TAG_BASE + 1;
     activeHandlers[t] = fn;
     ctrl.setTag_(t);
-    ctrl.addTarget_action_forControlEvents_(ctrl, "layoutIfNeeded", 64);
+    if (useNativeTarget && actionTarget) {
+      ctrl.addTarget_action_forControlEvents_(actionTarget, "onTap:", 64);
+    } else {
+      ctrl.addTarget_action_forControlEvents_(ctrl, "layoutIfNeeded", 64);
+    }
     return t;
   }
 
@@ -995,6 +1002,10 @@
     sheetGen++;
     activeHandlers = {};
     activeScrollEndFn = null;
+    if (activeDismissScroll) {
+      safe(function () { activeDismissScroll.setDelegate_(null); });
+      activeDismissScroll = null;
+    }
     if (stopDismissPoll) {
       safe(function () { stopDismissPoll(); });
       stopDismissPoll = null;
@@ -1093,6 +1104,34 @@
     return { view: pill, width: estW };
   }
 
+  function ensureActionTarget() {
+    if (actionTarget) return true;
+    if (typeof newClass !== "function") return false;
+    return safe(function () {
+      var TargetCls = newClass("ZYNAppDataTarget", "NSObject", {
+        "onTap:": ["v24@0:8@16", function (self, orig, sender) {
+          if (!activeOverlay || !sender) return;
+          var t = safe(function () { return sender.tag(); }, 0);
+          if (t >= TAG_BASE && t < TAG_MAX && activeHandlers[t]) {
+            var fn = activeHandlers[t];
+            safe(fn);
+          }
+        }],
+        "scrollViewDidEndDecelerating:": ["v24@0:8@16", function (self, orig, sv) {
+          if (activeOverlay && activeScrollEndFn) safe(activeScrollEndFn);
+        }],
+        "scrollViewDidEndDragging:willDecelerate:": ["v28@0:8@16B24", function (self, orig, sv, willDecel) {
+          if (!willDecel && activeOverlay && activeScrollEndFn) safe(activeScrollEndFn);
+        }]
+      });
+      if (!TargetCls) return false;
+      actionTarget = TargetCls.alloc().init();
+      if (!actionTarget) return false;
+      useNativeTarget = true;
+      return true;
+    }, false);
+  }
+
   function ensureUIControlHook() {
     if (uiControlHooked) return;
     uiControlHooked = true;
@@ -1142,8 +1181,10 @@
 
   function presentAppDataSheet(iconView, bid, preIconImg) {
     try {
-      ensureUIControlHook();
-      ensureScrollEndHook();
+      if (!ensureActionTarget()) {
+        ensureUIControlHook();
+        ensureScrollEndHook();
+      }
       presentAppDataSheetImpl(iconView, bid, preIconImg);
     } catch (e) {
       log("[AppData] sheet error: " + String(e));
@@ -1203,6 +1244,10 @@
     safe(function () { dismissScroll.setContentInsetAdjustmentBehavior_(2); });
     dismissScroll.setContentSize_([sw, openOffset * 2]);
     dismissScroll.setContentOffset_animated_([0, openOffset], false);
+    if (useNativeTarget && actionTarget) {
+      safe(function () { dismissScroll.setDelegate_(actionTarget); });
+      activeDismissScroll = dismissScroll;
+    }
     overlay.addSubview_(dismissScroll);
 
     var isDismissing = false;
