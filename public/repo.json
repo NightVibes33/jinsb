@@ -5,14 +5,16 @@
     {
       "id": "com.nightvibes33.watusilite",
       "name": "WAImmortal (Watusi)",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "author": "NightVibes33 (port of teebee1337/WAImmortal, MIT)",
       "description": "1:1 WAImmortal port for WhatsApp (resident in jinsb 2.x): official icon & Settings UI, Privacy, Call Confirm, Lock All Chats, Archived Chats (Top/Bottom/Hidden), Status Downloader, Voice Note Exporter, Save Profile Photos, and OS Banner bypass.",
       "section": "Apps",
       "app": "net.whatsapp.WhatsApp",
       "file": "packages/com.nightvibes33.watusilite-2.2.0.json",
-      "sha256": "539596adb156b6e711e5846f2ca442dad4aa56f1a3f0b440adce759c14f4ae0e",
-      "icon": "icons/com.nightvibes33.watusilite.png"
+      "sha256": "30cd89c3c876fba7dfcd77ac50e33d58872b25f4e175dad040ddff3a255c8c5e",
+      "icon": "icons/com.nightvibes33.watusilite.png",
+      "summary": "WAImmortal 2.3.0 for WhatsApp 26.x: fixes live in-app toggles (tabs, Meta AI button, archived chats), adds full 26.x Unlimited Pinned Chats (prevents unpinning oldest chats), Call Confirm, and Send Haptics hooks.",
+      "package": "https://raw.githubusercontent.com/NightVibes33/jinsb/test-notodayview/public/packages/com.nightvibes33.watusilite-2.3.0.json"
     },
     {
       "id": "com.nightvibes33.duobar",
