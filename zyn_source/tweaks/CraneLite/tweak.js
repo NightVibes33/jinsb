@@ -1,11 +1,11 @@
-// CraneLite 1.0.1 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.2 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
 // Fixes in 1.0.1: NSData/NSFileManager manifest writing, after() instead of setTimeout,
 // native 120Hz swipe-down to dismiss, and async Open App / Filza launch (instant).
 
 (function () {
-  var VER = "1.0.1";
+  var VER = "1.0.2";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -531,31 +531,26 @@
     var fm = fmObj();
     if (!fm || !safe(function () { return !!fm.fileExistsAtPath_(p); }, false)) return def;
 
-    var raw = "";
-    // Method 1: NSData + NSString alloc/initWithData:encoding:
-    raw = safe(function () {
+    // Method 1: NSJSONSerialization from NSData (never calls NSString.alloc!)
+    var parsed = safe(function () {
       var data = cls("NSData").dataWithContentsOfFile_(p);
-      if (!data) return "";
-      var s = cls("NSString").alloc().initWithData_encoding_(data, 4);
-      return cleanStr(strVal(s));
-    }, "");
+      if (!data) return null;
+      return cls("NSJSONSerialization").JSONObjectWithData_options_error_(data, 0, 0);
+    }, null);
 
-    // Method 2: NSString stringWithContentsOfFile:encoding:error:
-    if (!raw) {
-      raw = safe(function () {
+    // Method 2: NSString class factory stringWithContentsOfFile:encoding:error:
+    if (!parsed) {
+      var raw = safe(function () {
         return cleanStr(strVal(cls("NSString").stringWithContentsOfFile_encoding_error_(p, 4, 0)));
       }, "");
+      if (raw) {
+        try { parsed = JSON.parse(raw); } catch (e) { log("[CraneLite] manifest parse error: " + String(e)); }
+      }
     }
 
-    if (!raw) return def;
-    try {
-      var parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.containers) && parsed.containers.length > 0 && parsed.active) {
-        if (!parsed.nextNum || parsed.nextNum < 2) parsed.nextNum = parsed.containers.length + 1;
-        return parsed;
-      }
-    } catch (e) {
-      log("[CraneLite] manifest parse error: " + String(e));
+    if (parsed && Array.isArray(parsed.containers) && parsed.containers.length > 0 && parsed.active) {
+      if (!parsed.nextNum || parsed.nextNum < 2) parsed.nextNum = parsed.containers.length + 1;
+      return parsed;
     }
     return def;
   }
@@ -567,35 +562,36 @@
     }
     var p = manifestPath(dataPath);
     var fm = fmObj();
-
-    // Method 1: NSJSONSerialization -> NSData (never unboxed by jinsb!) -> createFileAtPath / writeToFile
-    var ok = safe(function () {
-      var data = cls("NSJSONSerialization").dataWithJSONObject_options_error_(m, 0, 0);
-      if (!data) {
-        log("[CraneLite] NSJSONSerialization returned nil");
-        return false;
-      }
-      if (data.writeToFile_atomically_(p, false)) return true;
-      if (fm && fm.createFileAtPath_contents_attributes_(p, data, null)) return true;
+    if (!fm) {
+      log("[CraneLite] NSFileManager unavailable");
       return false;
-    }, false);
+    }
 
-    if (ok) return true;
-
-    // Method 2: NSString.alloc().initWithUTF8String_ -> dataUsingEncoding_(4) -> writeToFile
-    var jsonStr = JSON.stringify(m);
-    ok = safe(function () {
-      var ns = cls("NSString").alloc().initWithUTF8String_(jsonStr);
-      if (!ns) return false;
-      var data = ns.dataUsingEncoding_(4);
-      if (!data) return false;
-      if (data.writeToFile_atomically_(p, false)) return true;
-      if (fm && fm.createFileAtPath_contents_attributes_(p, data, null)) return true;
+    // Serialize via NSJSONSerialization (returns NSData), then write via SpringBoard's NSFileManager
+    // (Never call NSString.alloc() in jinsb: NSPlaceholderString crashes rl_import!)
+    var data = null;
+    try {
+      data = cls("NSJSONSerialization").dataWithJSONObject_options_error_(m, 0, 0);
+    } catch (e) {
+      log("[CraneLite] NSJSONSerialization threw: " + String(e));
       return false;
-    }, false);
+    }
+    if (!data) {
+      log("[CraneLite] NSJSONSerialization returned nil");
+      return false;
+    }
 
-    log("[CraneLite] writeManifest " + (ok ? "OK" : "FAILED") + " at " + p);
-    return ok;
+    var created = false;
+    try {
+      created = !!fm.createFileAtPath_contents_attributes_(p, data, null);
+    } catch (e) {
+      log("[CraneLite] createFileAtPath threw: " + String(e));
+      return false;
+    }
+
+    var exists = safe(function () { return !!fm.fileExistsAtPath_(p); }, false);
+    log("[CraneLite] writeManifest created=" + created + " exists=" + exists + " at " + p);
+    return created && exists;
   }
 
   function switchContainer(meta, targetId) {
