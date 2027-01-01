@@ -1,4 +1,4 @@
-// CraneLite 1.0.11 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.12 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
 // Updates in 1.0.10: synchronous verified app termination via RBSTerminateRequest + FBProcessManager
@@ -6,7 +6,7 @@
 // so a running app can never overwrite another container mid-swap.
 
 (function () {
-  var VER = "1.0.11";
+  var VER = "1.0.12";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -465,42 +465,137 @@
     return { ok: true, wasRunning: wasRunning, stillRunning: false };
   }
 
-  // Attempt to clear cfprefsd's in-memory plist cache so relaunched apps read the newly swapped
-  // Library/Preferences/*.plist files from disk instead of stale cached preferences from RAM.
-  function flushCfprefsd() {
-    var byName = false;
-    var byJob = false;
+  // Container-scoped NSUserDefaults helpers to keep cfprefsd's in-memory cache in sync across
+  // fast container swaps (SpringBoard cannot terminate cfprefsd on iOS 27).
+  function collectDefaultsDomains(meta) {
+    var list = [];
+    if (meta && meta.bid && meta.dataPath) {
+      list.push({
+        domain: meta.bid,
+        containerPath: meta.dataPath,
+        plistPath: meta.dataPath + "/Library/Preferences/" + meta.bid + ".plist"
+      });
+    }
+    var groups = (meta && meta.appGroups) ? meta.appGroups : [];
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      if (g && g.id && g.path) {
+        list.push({
+          domain: g.id,
+          containerPath: g.path,
+          plistPath: g.path + "/Library/Preferences/" + g.id + ".plist"
+        });
+      }
+    }
+    return list;
+  }
+
+  function openContainerDefaults(domain, containerPath) {
+    return safe(function () {
+      var NSUD = cls("NSUserDefaults");
+      var NSURL = cls("NSURL");
+      if (!NSUD || !NSURL || !domain || !containerPath) return null;
+      var url = NSURL.fileURLWithPath_(containerPath);
+      if (!url) return null;
+      var alloc = NSUD.alloc();
+      if (!alloc) return null;
+      if (hasSel(alloc, "_initWithSuiteName:container:")) {
+        return alloc._initWithSuiteName_container_(domain, url);
+      }
+      if (domain.indexOf("group.") === 0 && hasSel(alloc, "initWithSuiteName:")) {
+        return alloc.initWithSuiteName_(domain);
+      }
+      return null;
+    }, null);
+  }
+
+  function readPlistDict(plistPath) {
+    return safe(function () {
+      var fm = fmObj();
+      if (!fm || !fm.fileExistsAtPath_(plistPath)) return null;
+      var NSDict = cls("NSDictionary");
+      if (!NSDict) return null;
+      return NSDict.dictionaryWithContentsOfFile_(plistPath);
+    }, null);
+  }
+
+  function dictKeyList(nsDict) {
+    var out = [];
+    if (!nsDict) return out;
     safe(function () {
-      var Pred = cls("RBSProcessPredicate");
-      var Ctx = cls("RBSTerminateContext");
-      var Req = cls("RBSTerminateRequest");
-      if (!Pred || !Ctx || !Req) return;
-
-      function tryPred(pred) {
-        if (!pred) return false;
-        var ctx = hasSel(Ctx, "defaultContextWithExplanation:")
-          ? Ctx.defaultContextWithExplanation_("CraneLite cfprefsd flush")
-          : Ctx.alloc().init();
-        if (!ctx) return false;
-        if (hasSel(ctx, "setReportType:")) safe(function () { ctx.setReportType_(0); });
-        if (hasSel(ctx, "setMaximumTerminationResistance:")) safe(function () { ctx.setMaximumTerminationResistance_(40); });
-        var reqAlloc = Req.alloc();
-        if (!reqAlloc || !hasSel(reqAlloc, "initWithPredicate:context:")) return false;
-        var req = reqAlloc.initWithPredicate_context_(pred, ctx);
-        if (!req || !hasSel(req, "execute:")) return false;
-        return !!safe(function () { return req.execute_(0); }, false);
-      }
-
-      if (hasSel(Pred, "predicateMatchingProcessName:")) {
-        byName = tryPred(safe(function () { return Pred.predicateMatchingProcessName_("cfprefsd"); }, null));
-      }
-      if (!byName && hasSel(Pred, "predicateMatchingJobLabel:")) {
-        byJob = tryPred(safe(function () { return Pred.predicateMatchingJobLabel_("com.apple.cfprefsd.xpc.agent"); }, null));
+      var keys = nsDict.allKeys();
+      if (!keys) return;
+      var n = arrLen(keys);
+      for (var i = 0; i < n; i++) {
+        var k = strVal(arrAt(keys, i));
+        if (k) out.push(k);
       }
     });
-    log("[CraneLite] cfprefsd flush: name=" + byName + " job=" + byJob);
-    if (byName || byJob) sleepSyncSec(0.05);
-    return byName || byJob;
+    return out;
+  }
+
+  function flushContainerDefaultsToDisk(meta) {
+    var domains = collectDefaultsDomains(meta);
+    var prevKeysByDomain = {};
+    var opened = 0;
+    var flushed = 0;
+    for (var i = 0; i < domains.length; i++) {
+      var item = domains[i];
+      var ud = openContainerDefaults(item.domain, item.containerPath);
+      if (ud) {
+        opened++;
+        if (safe(function () { return !!ud.synchronize(); }, false)) flushed++;
+      }
+      var dict = readPlistDict(item.plistPath);
+      prevKeysByDomain[item.domain] = dictKeyList(dict);
+    }
+    log("[CraneLite] cfprefs pre-flush: opened=" + opened + "/" + domains.length + " flushed=" + flushed);
+    return prevKeysByDomain;
+  }
+
+  function syncContainerDefaultsFromDisk(meta, prevKeysByDomain) {
+    var domains = collectDefaultsDomains(meta);
+    var synced = 0;
+    var removed = 0;
+    var setCount = 0;
+    var t0 = Date.now();
+    for (var i = 0; i < domains.length; i++) {
+      var item = domains[i];
+      var ud = openContainerDefaults(item.domain, item.containerPath);
+      if (!ud) continue;
+
+      var newDict = readPlistDict(item.plistPath);
+      var newKeys = dictKeyList(newDict);
+      var newKeyMap = {};
+      for (var nk = 0; nk < newKeys.length; nk++) {
+        newKeyMap[newKeys[nk]] = true;
+      }
+
+      var prevKeys = (prevKeysByDomain && prevKeysByDomain[item.domain]) ? prevKeysByDomain[item.domain] : [];
+      for (var pk = 0; pk < prevKeys.length; pk++) {
+        var oldKey = prevKeys[pk];
+        if (!newKeyMap[oldKey]) {
+          safe(function () { ud.removeObjectForKey_(oldKey); });
+          removed++;
+        }
+      }
+
+      if (newDict && newKeys.length > 0) {
+        for (var sk = 0; sk < newKeys.length; sk++) {
+          var k = newKeys[sk];
+          var val = safe(function () { return newDict.objectForKey_(k); }, null);
+          if (val !== null && val !== undefined) {
+            safe(function () { ud.setObject_forKey_(val, k); });
+            setCount++;
+          }
+        }
+      }
+
+      safe(function () { ud.synchronize(); });
+      synced++;
+    }
+    log("[CraneLite] cfprefs sync: domains=" + synced + "/" + domains.length + " removed=" + removed + " set=" + setCount + " in " + (Date.now() - t0) + "ms");
+    return { synced: synced, total: domains.length, removed: removed, set: setCount };
   }
 
   // ---- Palette ----
@@ -1052,6 +1147,8 @@
     var curSlot = sRoot + "/" + prevActive;
     var dstSlot = sRoot + "/" + targetId;
 
+    var prevKeysByDomain = flushContainerDefaultsToDisk(meta);
+
     var swapRes = atomicStashAndRestore(dataPath, curSlot, dstSlot, sRoot, "data:" + meta.bid);
     if (!swapRes.ok) {
       return { ok: false, msg: swapRes.msg || "Swap aborted safely" };
@@ -1059,7 +1156,7 @@
     createFreshStandardDirs(dataPath);
 
     var gRes = swapAppGroups(meta, prevActive, targetId);
-    flushCfprefsd();
+    syncContainerDefaultsFromDisk(meta, prevKeysByDomain);
 
     m.active = targetId;
     if (!writeManifest(dataPath, m)) {
@@ -1123,6 +1220,7 @@
       return { ok: false, msg: kRes.msg };
     }
     return safe(function () {
+      var prevKeysByDomain = flushContainerDefaultsToDisk(meta);
       var fm = fmObj();
       var liveEntries = listDirEntries(dataPath);
       if (liveEntries.length === 0) liveEntries = MANAGED_DIRS.slice();
@@ -1136,7 +1234,7 @@
       }
       createFreshStandardDirs(dataPath);
       var wipedGroups = wipeAppGroups(meta);
-      flushCfprefsd();
+      syncContainerDefaultsFromDisk(meta, prevKeysByDomain);
       log("[CraneLite] reset active container for " + meta.bid + " groupsWiped=" + wipedGroups);
       return { ok: true, msg: wipedGroups > 0 ? ("Container + " + wipedGroups + " groups wiped") : "Active container wiped fresh" };
     }, { ok: false, msg: "Reset failed" });
