@@ -1,56 +1,200 @@
 {
   "id": "com.nightvibes33.macbar",
   "name": "MacBar",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "ZYN",
-  "description": "macOS-style Liquid Glass menu bar and Dock for iPhone & iPad — Apple menu, About This iPhone, live active app name, Go app launcher, Spotlight, battery & clock popover, plus macOS Dock styling and open-app indicator dots.",
+  "description": "SpringBoard-native macOS Status Bar, Dock, and UI tweaks matching MacStatusBar&Dock's SpringBoard settings (menu bar size, opacity, auto-hide, Spotlight, Wi-Fi/Battery menus, Modern/Classic About window, Dock styles, icon scale, bottom gap, open-app dots, launch bounce, and Home Bar / Page Dots / Icon Labels / CC Grabber toggles).",
   "section": "Tweaks",
   "prefs": [
     {
-      "key": "theme",
-      "title": "Liquid Glass Style",
-      "kind": "choice",
-      "options": [
-        "Liquid Glass (Dark)",
-        "Liquid Glass (Light)",
-        "Clear Glass"
-      ],
-      "default": "Liquid Glass (Dark)"
-    },
-    {
-      "key": "barPosition",
-      "title": "Menu Bar Position",
-      "kind": "choice",
-      "options": [
-        "Below Island",
-        "Top Edge"
-      ],
-      "default": "Below Island"
-    },
-    {
-      "key": "showSeconds",
-      "title": "Show Seconds in Clock",
-      "kind": "switch",
-      "default": false
-    },
-    {
-      "key": "macDock",
-      "title": "macOS Dock Rim & Shadow",
+      "key": "macStatusBar",
+      "title": "MacStatusBar",
       "kind": "switch",
       "default": true
     },
     {
-      "key": "runningDots",
-      "title": "Open App Dots in Dock",
+      "key": "menuBarSize",
+      "title": "Menu Bar Size",
+      "kind": "choice",
+      "options": [
+        "Small",
+        "Medium",
+        "Large"
+      ],
+      "default": "Small"
+    },
+    {
+      "key": "backgroundMode",
+      "title": "Status Bar Background",
+      "kind": "choice",
+      "options": [
+        "Automatic",
+        "Always On",
+        "Off"
+      ],
+      "default": "Automatic"
+    },
+    {
+      "key": "backgroundOpacity",
+      "title": "Status Bar Opacity",
+      "kind": "choice",
+      "options": [
+        "0.3",
+        "0.5",
+        "0.7",
+        "0.9",
+        "1.0"
+      ],
+      "default": "0.7"
+    },
+    {
+      "key": "autoHideStatusBar",
+      "title": "Automatically Hide and Show Status Bar",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "showSeconds",
+      "title": "Show Seconds",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "showSpotlight",
+      "title": "Show Spotlight Search",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "wifiMenu",
+      "title": "Wi-Fi Menu",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "batteryMenu",
+      "title": "Battery Menu",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "batteryPercentInside",
+      "title": "Battery Percentage in Icon",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "aboutWindowStyle",
+      "title": "About Window Style",
+      "kind": "choice",
+      "options": [
+        "Modern",
+        "Classic"
+      ],
+      "default": "Modern"
+    },
+    {
+      "key": "macDock",
+      "title": "Mac-Style Dock",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "dockStyle",
+      "title": "Dock Style",
+      "kind": "choice",
+      "options": [
+        "Default",
+        "Glass Shelf",
+        "Frosted"
+      ],
+      "default": "Default"
+    },
+    {
+      "key": "dockBackgroundOpacity",
+      "title": "Dock Background Opacity",
+      "kind": "choice",
+      "options": [
+        "0.3",
+        "0.5",
+        "0.7",
+        "0.9",
+        "1.0"
+      ],
+      "default": "0.7"
+    },
+    {
+      "key": "dockIconSize",
+      "title": "Dock Icon Size",
+      "kind": "choice",
+      "options": [
+        "0.75",
+        "0.85",
+        "1.0",
+        "1.1"
+      ],
+      "default": "0.85"
+    },
+    {
+      "key": "dockBottomGap",
+      "title": "Dock Gap to Screen Edge",
+      "kind": "choice",
+      "options": [
+        "0",
+        "6",
+        "12",
+        "18"
+      ],
+      "default": "6"
+    },
+    {
+      "key": "autoHideDock",
+      "title": "Automatically Hide Dock",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "animateOpening",
+      "title": "Animate Opening Applications",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "openAppIndicators",
+      "title": "Show Indicators for Open Apps",
       "kind": "switch",
       "default": true
     },
     {
       "key": "hideHomeBar",
-      "title": "Hide Home Indicator Bar",
+      "title": "Hide Home Bar",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "hidePageDots",
+      "title": "Hide Page Dots",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "hideIconLabels",
+      "title": "Hide Icon Labels",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "hideCCGrabber",
+      "title": "Hide Control Center Grabber",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "lockHideStatusBar",
+      "title": "Hide Status Bar on Lock Screen",
       "kind": "switch",
       "default": false
     }
   ],
-  "changelog": "Initial release of MacBar — macOS-style Liquid Glass menu bar, Apple/Go/Status popovers, About This iPhone card, and macOS Dock styling with open-app dots."
+  "changelog": "Matched MacStatusBar&Dock's SpringBoard settings and behavior 1:1 (menu bar size/background/opacity/auto-hide, Wi-Fi & Battery menus, battery % in icon, Modern/Classic About window, Dock styles/opacity/icon size/bottom gap/auto-hide/bounce/open-app dots, plus Home Bar, Page Dots, Icon Labels, CC Grabber, and Lock Screen status bar toggles)."
 }

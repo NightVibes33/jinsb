@@ -5,14 +5,14 @@
     {
       "id": "com.nightvibes33.macbar",
       "name": "MacBar",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "ZYN",
-      "description": "macOS-style Liquid Glass menu bar and Dock for iPhone & iPad \u2014 Apple menu, About This iPhone, live active app name, Go app launcher, Spotlight, battery & clock popover, plus macOS Dock styling and open-app indicator dots.",
+      "description": "SpringBoard-native macOS Status Bar, Dock, and UI tweaks matching MacStatusBar&Dock's SpringBoard settings (menu bar size, opacity, auto-hide, Spotlight, Wi-Fi/Battery menus, Modern/Classic About window, Dock styles, icon scale, bottom gap, open-app dots, launch bounce, and Home Bar / Page Dots / Icon Labels / CC Grabber toggles).",
       "section": "Tweaks",
-      "file": "packages/com.nightvibes33.macbar-1.0.0.json",
-      "size": 35923,
-      "sha256": "c37e0ff4c4aecf175b1f29a2f7857183f69dfff8621b00a57835bbd31b0219f8",
-      "changelog": "Initial release of MacBar \u2014 macOS-style Liquid Glass menu bar, Apple/Go/Status popovers, About This iPhone card, and macOS Dock styling with open-app dots."
+      "file": "packages/com.nightvibes33.macbar-1.1.0.json",
+      "size": 44146,
+      "sha256": "af11fe744262d0039cf333b393d8ef9093c00e6622170968118ea7be00fa6262",
+      "changelog": "Matched MacStatusBar&Dock's SpringBoard settings and behavior 1:1 (menu bar size/background/opacity/auto-hide, Wi-Fi & Battery menus, battery % in icon, Modern/Classic About window, Dock styles/opacity/icon size/bottom gap/auto-hide/bounce/open-app dots, plus Home Bar, Page Dots, Icon Labels, CC Grabber, and Lock Screen status bar toggles)."
     }
   ],
   "icon": "icon.png",
