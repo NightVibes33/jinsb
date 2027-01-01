@@ -1,0 +1,82 @@
+{
+ "id": "com.nightvibes33.watusilite",
+ "name": "Watusi Lite",
+ "version": "1.0.0",
+ "author": "NightVibes33",
+ "description": "Watusi-style privacy and chat tweaks for WhatsApp: freeze last seen, disable read receipts, hide typing, ghost status, no blue mic, anti-revoke, anti-view-once, save profile photos, unlimited pins, forward limit bypass, and hide Meta AI.",
+ "section": "Apps",
+ "app": "net.whatsapp.WhatsApp",
+ "prefs": [
+  {
+   "key": "freezeLastSeen",
+   "title": "Freeze Last Seen",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "disableReadReceipts",
+   "title": "Disable Read Receipts (Blue Ticks)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "hideTyping",
+   "title": "Hide Typing & Recording",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "ghostStatus",
+   "title": "Ghost Status Views",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "noBlueMic",
+   "title": "No Blue Mic (Voice Notes)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "antiRevoke",
+   "title": "Anti-Revoke (Keep Deleted Messages)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "antiViewOnce",
+   "title": "Anti-View-Once & Allow Screenshots",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "saveProfilePhoto",
+   "title": "Save Profile Photos & Allow Screenshots",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "unlimitedPins",
+   "title": "Unlimited Pinned Chats",
+   "kind": "switch",
+   "default": false
+  },
+  {
+   "key": "bypassForwardLimit",
+   "title": "Bypass Forward Limit",
+   "kind": "switch",
+   "default": false
+  },
+  {
+   "key": "hideMetaAI",
+   "title": "Hide Meta AI Floating Button",
+   "kind": "switch",
+   "default": false
+  },
+  {
+   "kind": "note",
+   "title": "In jinsb: Inject on the Log tab, then open the Apps tab and tap Inject on WhatsApp."
+  }
+ ],
+ "script": "// Watusi Lite - Watusi-style WhatsApp tweak for jinsb 2.x (\"app\": \"net.whatsapp.WhatsApp\").\n// Uses always() for thread-safe hooks across WhatsApp's XMPP/CoreData background queues and main thread.\n\nconst groups = {\n  freezeLastSeen: [\n    [\"XMPPConnectionMain\", \"sendPresenceWithNickname:\", 0],\n    [\"XMPPConnectionMain\", \"presenceController:presenceDidChangeTo:\", 0],\n    [\"XMPPPresenceController\", \"sendPresenceWithNickname:\", 0],\n    [\"XMPPPresenceControllerMain\", \"sendPresence\", 0],\n    [\"XMPPPresenceControllerMain\", \"sendPresenceWithNickname:\", 0],\n    [\"XMPPPresenceControllerMain\", \"sendPresenceWithNickname:deviceAvailable:\", 0],\n    [\"XMPPPresenceControllerMain\", \"reallySendPresenceWithNickname:presence:\", 0]\n  ],\n  disableReadReceipts: [\n    [\"XMPPConnectionMain\", \"sendReadReceiptsForMessagesIfNeeded:\", 0],\n    [\"XMPPConnectionMain\", \"sendReadReceiptsForMessagesIfNeeded:peripheralDeviceOrigin:\", 0]\n  ],\n  hideTyping: [\n    [\"XMPPPresenceControllerMain\", \"reportChatState:forJID:needsChatStateUpdate:isMetaAIMentioned:mentionedAgentJID:\", 0],\n    [\"WAChatManager\", \"changeOutgoingChatState:forJID:\", 0],\n    [\"WAChatManager\", \"changeOutgoingChatState:forChatJID:\", 0],\n    [\"WAChatManager\", \"changeOutgoingChatState:forChatJID:needsChatStateUpdate:isMetaAIMentioned:mentionedAgentJID:\", 0]\n  ],\n  ghostStatus: [\n    [\"WAStatusViewerViewController\", \"markCurrentStatusAsViewed\", 0],\n    [\"WAStatusViewerViewController\", \"markStatusAsViewingIfNeeded:\", 0],\n    [\"XMPPConnectionMain\", \"sendViewReceiptsForMessagesIfNeeded:\", 0],\n    [\"XMPPConnectionMain\", \"sendViewReceiptsForMessagesIfNeeded:isStatusReceipt:\", 0]\n  ],\n  noBlueMic: [\n    [\"XMPPConnectionMain\", \"sendPlayedReceiptsForMessages:\", 0],\n    [\"WAMessage\", \"isEligibleForPlayedReceipts\", 0],\n    [\"WAMessage\", \"needsSendPlayedReceipt\", 0]\n  ],\n  antiRevoke: [\n    [\"WAChatStorage\", \"revokeIncomingMessage:updatedStanzaID:outOfOrder:revokeDate:deferAction:\", 0],\n    [\"WAChatStorage\", \"revokeIncomingMessage:triggeredByMessageWithID:onDate:outOfOrder:revokedByAdminUserJID:deferAction:\", 0],\n    [\"WADecryptedMessagePayloadMessageProcessorRevoke\", \"shouldQuietlyIgnoreDisallowedRevokeMessageStanza:input:messageToRevoke:messageRevocationSignal:revokeTooOld:revokePayment:pollAddOptionRevoke:\", 1]\n  ],\n  antiViewOnce: [\n    [\"WAMessage\", \"canOpenViewOnceMessages\", 1],\n    [\"WAMessage\", \"shouldExpireViewOnceContent\", 0],\n    [\"WAMessage\", \"isViewOnceOpened\", 0],\n    [\"WAMessage\", \"isViewOnceExpired\", 0],\n    [\"WAMessage\", \"setViewOnceOpened:\", 0],\n    [\"WAMessage\", \"markViewOnceMessageExpiredIfPossible\", 0],\n    [\"WAMessage\", \"setViewOnceDefaultExpiration\", 0],\n    [\"WAMessage\", \"setViewOnceMessageExpirationDate:postUpdateNotification:\", 0],\n    [\"WAMessage\", \"restoreStateFromViewOnceToEmphemeral\", 0],\n    [\"WAMessage\", \"logMessageView\", 0],\n    [\"WAMessage\", \"markMessageAsPlayedWithXMPPConnection:\", 0],\n    [\"WABlockScreenshotViewProvider\", \"isProtected\", 0],\n    [\"WABlockScreenshotViewProvider\", \"setIsProtected:\", 0],\n    [\"WAViewOnceSpLogger\", \"logWamEventScreenshotAttemptWithIsBlocked:message:\", 0],\n    [\"WAViewOnceSpLogger\", \"logWamEventScreenRecordingAttemptWithIsBlocked:message:messageType:\", 0],\n    [\"WAViewOnceMessageViewController\", \"userDidTakeScreenshot:\", 0],\n    [\"WAGenericMediaBrowserViewController\", \"isProtected\", 0],\n    [\"WAGenericMediaBrowserViewController\", \"verifyScreenshotProtection\", 0],\n    [\"WAMediaBrowserViewController\", \"restrictsMediaActions\", 0],\n    [\"WAMediaBrowserViewController\", \"userDidTakeScreenshot:\", 0]\n  ],\n  saveProfilePhoto: [\n    [\"WAGroupIconViewController\", \"isProtected\", 0],\n    [\"WAGroupIconViewController\", \"showSharePictureButton\", 1],\n    [\"WAGroupIconViewController\", \"addScreenshotProtectionIfNeeded\", 0],\n    [\"WAGroupIconViewController\", \"addScreenRecordingProtectionIfNeeded\", 0],\n    [\"WAGroupIconViewController\", \"verifyScreenshotProtection\", 0],\n    [\"WAGroupIconViewController\", \"userDidTakeScreenshot:\", 0],\n    [\"WAGroupIconViewController\", \"showScreenshotBlockedToast\", 0],\n    [\"WAPictureContainerViewControllerV3\", \"showSharePictureButton\", 1],\n    [\"WAPictureContainerViewControllerV3\", \"installProfilePictureScreenshotProtectionIfNeeded\", 0],\n    [\"WAPictureContainerViewControllerV3\", \"profilePictureUserDidTakeScreenshot:\", 0],\n    [\"WAPictureContainerViewController\", \"showSharePictureButton\", 1],\n    [\"_TtC21WAGroupAndContactInfo24CoverPhotoViewController\", \"isShareButtonVisible\", 1]\n  ],\n  unlimitedPins: [\n    [\"WAChatSession\", \"canPinLocally\", 1],\n    [\"WAChatSession\", \"canPin\", 1],\n    [\"WAChatStorage\", \"canPinChatSession:\", 1],\n    [\"WAChatStorage\", \"pinnedChatSessionCount\", 0],\n    [\"WAMutableChatSession\", \"unpinOldPinsIfLimitExceededIn:\", 0]\n  ],\n  bypassForwardLimit: [\n    [\"WAMessage\", \"isFrequentlyForwardedFanoutLimited\", 0],\n    [\"WAMessagePresenterHelper\", \"areMessagesWithinForwardLimit:\", 1],\n    [\"WAForwardPickerViewController\", \"areMessagesWithinForwardLimit:\", 1],\n    [\"WAForwardPickerViewController\", \"reachedGroupForwardingLimit\", 0],\n    [\"WAForwardPickerViewController\", \"showForwardLimitStatusUpsellIfNeeded\", 0],\n    [\"WAForwardPickerViewControllerMain\", \"forwardPickerDataSourceShouldProhibitFrequentlyForwardedMessage:\", 0],\n    [\"WAForwardPickerViewControllerMain\", \"configureForFrequentlyForwardedOnNextForward\", 0]\n  ],\n  hideMetaAI: [\n    [\"WAChatListViewController\", \"setupMetaAIFloatingButton\", 0]\n  ]\n};\n\nconst switches = {};\nlet totalRegistered = 0;\nfor (const key in groups) {\n  switches[key] = groups[key].map(([c, sel, value]) => {\n    totalRegistered++;\n    return always(c, sel, value);\n  });\n}\n\n// Forward limit returns an integer > 1, so handle via main-thread hook()\nhook(\"WAMessagePresenterHelper\", \"forwardLimit\", (self, orig) => {\n  return pref(\"bypassForwardLimit\") ? 999 : orig();\n});\nhook(\"WAForwardPickerViewController\", \"forwardLimit\", (self, orig) => {\n  return pref(\"bypassForwardLimit\") ? 999 : orig();\n});\n\nfunction apply() {\n  const active = [];\n  for (const key in switches) {\n    const on = !!pref(key);\n    for (const turn of switches[key]) turn(on);\n    if (on) active.push(key);\n  }\n  log(\"[WatusiLite] 1.0.0 active (\" + active.length + \"): \" + (active.join(\", \") || \"none\"));\n}\n\napply();\nonPrefs(apply);\nlog(\"[WatusiLite] 1.0.0 loaded (\" + totalRegistered + \" thread-safe hooks)\");\n"
+}

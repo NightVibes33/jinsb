@@ -1,0 +1,23 @@
+{
+  "id": "com.nightvibes33.watusilite",
+  "name": "Watusi Lite",
+  "version": "1.0.0",
+  "author": "NightVibes33",
+  "section": "Apps",
+  "app": "net.whatsapp.WhatsApp",
+  "description": "Watusi-style privacy and chat tweaks for WhatsApp: freeze last seen, disable read receipts, hide typing, ghost status, no blue mic, anti-revoke, anti-view-once, save profile photos, unlimited pins, forward limit bypass, and hide Meta AI.",
+  "prefs": [
+    { "key": "freezeLastSeen", "title": "Freeze Last Seen", "kind": "switch", "default": true },
+    { "key": "disableReadReceipts", "title": "Disable Read Receipts (Blue Ticks)", "kind": "switch", "default": true },
+    { "key": "hideTyping", "title": "Hide Typing & Recording", "kind": "switch", "default": true },
+    { "key": "ghostStatus", "title": "Ghost Status Views", "kind": "switch", "default": true },
+    { "key": "noBlueMic", "title": "No Blue Mic (Voice Notes)", "kind": "switch", "default": true },
+    { "key": "antiRevoke", "title": "Anti-Revoke (Keep Deleted Messages)", "kind": "switch", "default": true },
+    { "key": "antiViewOnce", "title": "Anti-View-Once & Allow Screenshots", "kind": "switch", "default": true },
+    { "key": "saveProfilePhoto", "title": "Save Profile Photos & Allow Screenshots", "kind": "switch", "default": true },
+    { "key": "unlimitedPins", "title": "Unlimited Pinned Chats", "kind": "switch", "default": false },
+    { "key": "bypassForwardLimit", "title": "Bypass Forward Limit", "kind": "switch", "default": false },
+    { "key": "hideMetaAI", "title": "Hide Meta AI Floating Button", "kind": "switch", "default": false },
+    { "kind": "note", "title": "In jinsb: Inject on the Log tab, then open the Apps tab and tap Inject on WhatsApp." }
+  ]
+}
