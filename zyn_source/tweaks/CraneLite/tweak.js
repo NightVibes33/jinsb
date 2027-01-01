@@ -1,15 +1,15 @@
-// CraneLite 1.0.2 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.3 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
-// Fixes in 1.0.1: NSData/NSFileManager manifest writing, after() instead of setTimeout,
-// native 120Hz swipe-down to dismiss, and async Open App / Filza launch (instant).
+// Fixes in 1.0.3: removed synchronous LSApplicationWorkspace XPC calls that deadlocked SpringBoard
+// for ~30s and caused delayed random app launches; removed global UIScrollView hooks; async
+// kill -> wait -> swap -> relaunch pipeline; fixed double-open debounce and swipe-to-dismiss.
 
 (function () {
-  var VER = "1.0.2";
+  var VER = "1.0.3";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
-  var DISMISS_SCROLL_TAG = 774990;
   var STORE_DIR = ".zyn_cranelite";
   var MANAGED_DIRS = ["Documents", "Library", "tmp"];
 
@@ -18,11 +18,12 @@
   var sheetHost = null;
   var activeOverlay = null;
   var activeHandlers = {};
-  var activeScrollEndFn = null;
+  var stopDismissPoll = null;
   var nextTag = TAG_BASE;
   var lastTapMs = 0;
+  var isPresenting = false;
+  var isBusy = false;
   var uiControlHooked = false;
-  var scrollEndHooked = false;
   var sheetGen = 0;
 
   function safe(fn, fb) {
@@ -192,25 +193,15 @@
     return t;
   }
 
-  // Always dispatch URL/app launches asynchronously so we never block UIControl hook thread!
+  // NEVER call LSApplicationWorkspace.openApplicationWithBundleID: or openSensitiveURL:withOptions:
+  // on SpringBoard's main thread — those are synchronous XPC calls back into SpringBoard that
+  // deadlock SpringBoard for ~20-30s and cause delayed app launches!
   function openURLAsync(urlStr) {
     if (!urlStr) return;
     after(0.05, function () {
       safe(function () {
         var url = cls("NSURL").URLWithString_(String(urlStr));
         if (!url) return;
-        var ws = cls("LSApplicationWorkspace");
-        if (ws && hasSel(ws, "defaultWorkspace")) {
-          var inst = ws.defaultWorkspace();
-          if (inst && hasSel(inst, "openSensitiveURL:withOptions:")) {
-            inst.openSensitiveURL_withOptions_(url, null);
-            return;
-          }
-          if (inst && hasSel(inst, "openURL:withOptions:")) {
-            inst.openURL_withOptions_(url, null);
-            return;
-          }
-        }
         var app = cls("UIApplication").sharedApplication();
         if (app && hasSel(app, "openURL:options:completionHandler:")) {
           app.openURL_options_completionHandler_(url, null, null);
@@ -223,15 +214,22 @@
 
   function launchAppAsync(bid) {
     if (!bid) return;
-    after(0.05, function () {
+    after(0.08, function () {
       safe(function () {
-        var ws = cls("LSApplicationWorkspace");
-        if (ws && hasSel(ws, "defaultWorkspace")) {
-          var inst = ws.defaultWorkspace();
-          if (inst && hasSel(inst, "openApplicationWithBundleID:")) {
-            inst.openApplicationWithBundleID_(bid);
+        var FBS = cls("FBSOpenApplicationService");
+        if (FBS && hasSel(FBS, "serviceWithDefaultShellEndpoint")) {
+          var svc = FBS.serviceWithDefaultShellEndpoint();
+          if (svc && hasSel(svc, "openApplication:withOptions:completion:")) {
+            svc.openApplication_withOptions_completion_(bid, null, null);
+            log("[CraneLite] launch " + bid + " via FBSOpenApplicationService");
             return;
           }
+        }
+        var app = cls("UIApplication").sharedApplication();
+        if (app && hasSel(app, "launchApplicationWithIdentifier:suspended:")) {
+          app.launchApplicationWithIdentifier_suspended_(bid, false);
+          log("[CraneLite] launch " + bid + " via UIApplication");
+          return;
         }
         var sbApp = getSBApplication(bid);
         var uiCtrl = cls("SBUIController");
@@ -239,6 +237,7 @@
           var uc = uiCtrl.sharedInstanceIfExists();
           if (uc && hasSel(uc, "activateApplication:fromIcon:location:activationSettings:actions:")) {
             uc.activateApplication_fromIcon_location_activationSettings_actions_(sbApp, null, 0, null, null);
+            log("[CraneLite] launch " + bid + " via SBUIController");
           }
         }
       });
@@ -531,14 +530,12 @@
     var fm = fmObj();
     if (!fm || !safe(function () { return !!fm.fileExistsAtPath_(p); }, false)) return def;
 
-    // Method 1: NSJSONSerialization from NSData (never calls NSString.alloc!)
     var parsed = safe(function () {
       var data = cls("NSData").dataWithContentsOfFile_(p);
       if (!data) return null;
       return cls("NSJSONSerialization").JSONObjectWithData_options_error_(data, 0, 0);
     }, null);
 
-    // Method 2: NSString class factory stringWithContentsOfFile:encoding:error:
     if (!parsed) {
       var raw = safe(function () {
         return cleanStr(strVal(cls("NSString").stringWithContentsOfFile_encoding_error_(p, 4, 0)));
@@ -567,8 +564,6 @@
       return false;
     }
 
-    // Serialize via NSJSONSerialization (returns NSData), then write via SpringBoard's NSFileManager
-    // (Never call NSString.alloc() in jinsb: NSPlaceholderString crashes rl_import!)
     var data = null;
     try {
       data = cls("NSJSONSerialization").dataWithJSONObject_options_error_(m, 0, 0);
@@ -594,14 +589,8 @@
     return created && exists;
   }
 
-  function switchContainer(meta, targetId) {
+  function performContainerSwap(meta, targetId) {
     var dataPath = meta.dataPath;
-    if (!dataPath) return { ok: false, msg: "No data container found" };
-    if (!ensureDir(slotsDir(dataPath))) {
-      log("[CraneLite] read-only container: " + dataPath);
-      return { ok: false, msg: "Container is read-only (sandbox)" };
-    }
-
     var m = readManifest(dataPath);
     if (m.active === targetId) return { ok: true, msg: "Already active", manifest: m };
 
@@ -613,8 +602,6 @@
       }
     }
     if (!target) return { ok: false, msg: "Container not found" };
-
-    killAppProcess(meta.bid);
 
     var curSlot = slotsDir(dataPath) + "/" + m.active;
     if (!ensureDir(curSlot)) return { ok: false, msg: "Failed to create slot" };
@@ -655,12 +642,28 @@
     return { ok: true, msg: "Switched to " + target.name, manifest: m };
   }
 
-  function createAndSwitchFreshContainer(meta) {
+  function switchContainerAsync(meta, targetId, cb) {
     var dataPath = meta.dataPath;
-    if (!dataPath) return { ok: false, msg: "No data container found" };
+    if (!dataPath) { cb({ ok: false, msg: "No data container found" }); return; }
     if (!ensureDir(slotsDir(dataPath))) {
       log("[CraneLite] read-only container: " + dataPath);
-      return { ok: false, msg: "Container is read-only (sandbox)" };
+      cb({ ok: false, msg: "Container is read-only (sandbox)" });
+      return;
+    }
+    var killed = killAppProcess(meta.bid);
+    after(killed ? 0.35 : 0.05, function () {
+      var res = safe(function () { return performContainerSwap(meta, targetId); }, { ok: false, msg: "Switch failed" });
+      cb(res);
+    });
+  }
+
+  function createAndSwitchFreshContainerAsync(meta, cb) {
+    var dataPath = meta.dataPath;
+    if (!dataPath) { cb({ ok: false, msg: "No data container found" }); return; }
+    if (!ensureDir(slotsDir(dataPath))) {
+      log("[CraneLite] read-only container: " + dataPath);
+      cb({ ok: false, msg: "Container is read-only (sandbox)" });
+      return;
     }
 
     var m = readManifest(dataPath);
@@ -670,29 +673,38 @@
     m.nextNum = num + 1;
     m.containers.push({ id: newId, name: newName });
 
-    if (!writeManifest(dataPath, m)) return { ok: false, msg: "Could not save manifest" };
-    return switchContainer(meta, newId);
+    if (!writeManifest(dataPath, m)) {
+      cb({ ok: false, msg: "Could not save manifest" });
+      return;
+    }
+    switchContainerAsync(meta, newId, cb);
   }
 
-  function resetActiveContainer(meta) {
+  function resetActiveContainerAsync(meta, cb) {
     var dataPath = meta.dataPath;
-    if (!dataPath) return { ok: false, msg: "No data container found" };
+    if (!dataPath) { cb({ ok: false, msg: "No data container found" }); return; }
     if (!ensureDir(slotsDir(dataPath))) {
       log("[CraneLite] read-only container: " + dataPath);
-      return { ok: false, msg: "Container is read-only (sandbox)" };
+      cb({ ok: false, msg: "Container is read-only (sandbox)" });
+      return;
     }
 
-    killAppProcess(meta.bid);
-    var fm = fmObj();
-    for (var d = 0; d < MANAGED_DIRS.length; d++) {
-      var livePath = dataPath + "/" + MANAGED_DIRS[d];
-      if (safe(function () { return !!fm.fileExistsAtPath_(livePath); }, false)) {
-        removeItem(livePath);
-      }
-    }
-    createFreshStandardDirs(dataPath);
-    log("[CraneLite] reset active container for " + meta.bid);
-    return { ok: true, msg: "Active container wiped fresh" };
+    var killed = killAppProcess(meta.bid);
+    after(killed ? 0.35 : 0.05, function () {
+      var res = safe(function () {
+        var fm = fmObj();
+        for (var d = 0; d < MANAGED_DIRS.length; d++) {
+          var livePath = dataPath + "/" + MANAGED_DIRS[d];
+          if (safe(function () { return !!fm.fileExistsAtPath_(livePath); }, false)) {
+            removeItem(livePath);
+          }
+        }
+        createFreshStandardDirs(dataPath);
+        log("[CraneLite] reset active container for " + meta.bid);
+        return { ok: true, msg: "Active container wiped fresh" };
+      }, { ok: false, msg: "Reset failed" });
+      cb(res);
+    });
   }
 
   function deleteInactiveContainer(meta, targetId) {
@@ -763,7 +775,10 @@
   function dismissSheet() {
     sheetGen++;
     activeHandlers = {};
-    activeScrollEndFn = null;
+    if (stopDismissPoll) {
+      safe(function () { stopDismissPoll(); });
+      stopDismissPoll = null;
+    }
     if (activeOverlay) {
       safe(function () { activeOverlay.removeFromSuperview(); });
       activeOverlay = null;
@@ -791,39 +806,9 @@
     }
   }
 
-  function ensureScrollEndHook() {
-    if (scrollEndHooked) return;
-    scrollEndHooked = true;
-    var USV = cls("UIScrollView");
-    if (!USV) return;
-    var probe = safe(function () { return USV.alloc().init(); }, null);
-    if (!probe) return;
-    var endSels = [
-      "_scrollViewDidEndDeceleratingForDelegate",
-      "_scrollViewDidEndDraggingForDelegateWithDeceleration:"
-    ];
-    for (var i = 0; i < endSels.length; i++) {
-      var sel = endSels[i];
-      if (hasSel(probe, sel)) {
-        (function (s) {
-          hook("UIScrollView", s, function (self, orig) {
-            orig();
-            if (activeOverlay && activeScrollEndFn) {
-              var t = safe(function () { return self.tag(); }, 0);
-              if (t === DISMISS_SCROLL_TAG) {
-                activeScrollEndFn();
-              }
-            }
-          });
-        })(sel);
-      }
-    }
-  }
-
-  // ---- Liquid Glass Sheet UI (with native 120Hz swipe-to-dismiss) ----
+  // ---- Liquid Glass Sheet UI (zero global UIScrollView hooks) ----
   function presentContainersSheet(iconView, bid, initialToast) {
     ensureUIControlHook();
-    ensureScrollEndHook();
     var meta = resolveAppMeta(iconView, bid);
     var manifest = readManifest(meta.dataPath);
     var pal = getPalette();
@@ -832,12 +817,15 @@
     var sh = device.height || 852;
     if (!ensureSheetWindow(sw, sh)) return;
 
+    if (stopDismissPoll) {
+      safe(function () { stopDismissPoll(); });
+      stopDismissPoll = null;
+    }
     if (activeOverlay) {
       safe(function () { activeOverlay.removeFromSuperview(); });
       activeOverlay = null;
     }
     activeHandlers = {};
-    activeScrollEndFn = null;
     sheetGen++;
     var myGen = sheetGen;
 
@@ -864,7 +852,6 @@
 
     // Native 2-page UIScrollView for 120Hz swipe-down to dismiss
     var dismissScroll = cls("UIScrollView").alloc().initWithFrame_([0, sheetY, sw, openOffset]);
-    dismissScroll.setTag_(DISMISS_SCROLL_TAG);
     dismissScroll.setBackgroundColor_(rgba(0, 0, 0, 0));
     dismissScroll.setClipsToBounds_(false);
     dismissScroll.setPagingEnabled_(true);
@@ -893,14 +880,6 @@
       });
     }
 
-    activeScrollEndFn = function () {
-      if (isDismissing || sheetGen !== myGen) return;
-      var off = safe(function () { return dismissScroll.contentOffset(); }, null);
-      if (off && Array.isArray(off) && off[1] < openOffset * 0.45) {
-        dismissSheet();
-      }
-    };
-
     regTap(bgBtn, smoothDismiss);
 
     var shadowWrap = cls("UIView").alloc().initWithFrame_([sheetX, openOffset, sheetW, sheetH]);
@@ -917,7 +896,7 @@
     var sheet = makeLiquidGlassView([0, 0, sheetW, sheetH], 36, pal.glassStyle, pal.sheetTint, pal.sheetFallbackBg, pal.sheetBorder, true);
     shadowWrap.addSubview_(sheet);
 
-    // Toast pill (uses jinsb after(), never setTimeout)
+    // Toast pill
     var toastView = null;
     var toastSeq = 0;
     function showToast(msg) {
@@ -1014,13 +993,18 @@
       pal.tintBlueBg,
       pal.tintBlue,
       function () {
-        var r = createAndSwitchFreshContainer(meta);
-        if (r.ok && pref("autoOpen")) {
-          dismissSheet();
-          launchAppAsync(meta.bid);
-        } else {
-          presentContainersSheet(iconView, bid, r.msg);
-        }
+        if (isBusy) return;
+        isBusy = true;
+        showToast("Creating container...");
+        createAndSwitchFreshContainerAsync(meta, function (r) {
+          isBusy = false;
+          if (r.ok && pref("autoOpen")) {
+            dismissSheet();
+            after(0.15, function () { launchAppAsync(meta.bid); });
+          } else {
+            presentContainersSheet(iconView, bid, r.msg);
+          }
+        });
       }
     ));
 
@@ -1031,8 +1015,13 @@
       pal.dangerRedBg,
       pal.dangerRed,
       function () {
-        var r = resetActiveContainer(meta);
-        presentContainersSheet(iconView, bid, r.msg);
+        if (isBusy) return;
+        isBusy = true;
+        showToast("Resetting container...");
+        resetActiveContainerAsync(meta, function (r) {
+          isBusy = false;
+          presentContainersSheet(iconView, bid, r.msg);
+        });
       }
     ));
 
@@ -1044,6 +1033,7 @@
       pal.pillBg,
       pal.primaryText,
       function () {
+        if (isBusy) return;
         dismissSheet();
         launchAppAsync(meta.bid);
       }
@@ -1056,6 +1046,7 @@
       pal.pillBg,
       pal.primaryText,
       function () {
+        if (isBusy) return;
         if (!meta.dataPath) {
           showToast("No data path");
           return;
@@ -1104,17 +1095,22 @@
           var tapW = isAct ? (fullW - 16) : (fullW - 56);
           var rowBtn = cls("UIButton").alloc().initWithFrame_([0, ry, tapW, rowH]);
           regTap(rowBtn, function () {
+            if (isBusy) return;
             if (isAct) {
               showToast(cItem.name + " is active");
               return;
             }
-            var r = switchContainer(meta, cItem.id);
-            if (r.ok && pref("autoOpen")) {
-              dismissSheet();
-              launchAppAsync(meta.bid);
-            } else {
-              presentContainersSheet(iconView, bid, r.msg);
-            }
+            isBusy = true;
+            showToast("Switching to " + cItem.name + "...");
+            switchContainerAsync(meta, cItem.id, function (r) {
+              isBusy = false;
+              if (r.ok && pref("autoOpen")) {
+                dismissSheet();
+                after(0.15, function () { launchAppAsync(meta.bid); });
+              } else {
+                presentContainersSheet(iconView, bid, r.msg);
+              }
+            });
           });
           card.addSubview_(rowBtn);
 
@@ -1129,6 +1125,7 @@
               delBtn.setTitleColor_forState_(pal.dangerRed, 0);
             }
             regTap(delBtn, function () {
+              if (isBusy) return;
               var r = deleteInactiveContainer(meta, cItem.id);
               presentContainersSheet(iconView, bid, r.msg);
             });
@@ -1160,7 +1157,50 @@
     sheetHost.addSubview_(overlay);
     sheetWindow.setHidden_(false);
     if (initialToast) showToast(initialToast);
+
+    // Lightweight swipe-down watcher (runs ONLY while sheet is open; zero global UIScrollView hooks)
+    function readScrollY() {
+      var off = safe(function () { return dismissScroll.contentOffset(); }, null);
+      if (off && off.length >= 2 && !isNaN(Number(off[1]))) return Number(off[1]);
+      var b = safe(function () { return dismissScroll.bounds(); }, null);
+      if (b && b.length >= 2 && !isNaN(Number(b[1]))) return Number(b[1]);
+      var lb = safe(function () { return dismissScroll.layer().bounds(); }, null);
+      if (lb && lb.length >= 2 && !isNaN(Number(lb[1]))) return Number(lb[1]);
+      return null;
+    }
+
+    var pollAlive = true;
+    stopDismissPoll = function () { pollAlive = false; };
+    function pollTick() {
+      if (!pollAlive || isDismissing || sheetGen !== myGen || !activeOverlay) return;
+      var oy = readScrollY();
+      if (oy !== null) {
+        var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
+        safe(function () { scrimView.setAlpha_(a); });
+        if (oy <= 36) {
+          dismissSheet();
+          return;
+        }
+      }
+      after(0.08, pollTick);
+    }
+    after(0.08, pollTick);
+
     log("[CraneLite] presented sheet for " + bid + " (" + manifest.containers.length + " containers, data=" + (meta.dataPath ? "ok" : "none") + ")");
+  }
+
+  function safeOpenSheet(iconView, bid) {
+    if (!bid || isPresenting) return;
+    var now = Date.now();
+    if (now - lastTapMs < 800) return;
+    isPresenting = true;
+    lastTapMs = now;
+    try {
+      presentContainersSheet(iconView, bid, null);
+    } finally {
+      lastTapMs = Date.now();
+      isPresenting = false;
+    }
   }
 
   // ---- Shortcut Item Builder ----
@@ -1214,11 +1254,8 @@
   if (cls("SBHIconViewApplicationShortcutsContextMenuProvider")) {
     hook("SBHIconViewApplicationShortcutsContextMenuProvider", "shouldActivateApplicationShortcutItem:atIndex:forIconView:", function (self, orig, item, idx, iconView) {
       if (enabled && isCraneItem(item)) {
-        var now = Date.now();
-        if (now - lastTapMs < 500) return false;
-        lastTapMs = now;
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
-        if (bid) presentContainersSheet(iconView, bid, null);
+        safeOpenSheet(iconView, bid);
         return false;
       }
       return orig();
@@ -1227,11 +1264,8 @@
 
     hook("+SBHIconViewApplicationShortcutsContextMenuProvider", "activateShortcut:withBundleIdentifier:forIconView:", function (self, orig, item, bid, iconView) {
       if (enabled && isCraneItem(item)) {
-        var now = Date.now();
-        if (now - lastTapMs < 500) return;
-        lastTapMs = now;
         var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
-        if (targetBid) presentContainersSheet(iconView, targetBid, null);
+        safeOpenSheet(iconView, targetBid);
         return;
       }
       orig();
