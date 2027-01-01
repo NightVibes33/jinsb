@@ -3,18 +3,6 @@
   "description": "ZYN staging repository for testing new jinsb tweaks before promotion to ZYN Main.",
   "packages": [
     {
-      "id": "com.nightvibes33.watusilite",
-      "name": "WAImmortal (Watusi)",
-      "version": "2.3.0",
-      "author": "NightVibes33 (port of teebee1337/WAImmortal, MIT)",
-      "description": "WAImmortal 2.3.0 for WhatsApp 26.x: fixes live in-app toggles (tabs, Meta AI button, archived chats), adds full 26.x Unlimited Pinned Chats (prevents unpinning oldest chats), Call Confirm, and Send Haptics hooks.",
-      "section": "Apps",
-      "app": "net.whatsapp.WhatsApp",
-      "file": "packages/com.nightvibes33.watusilite-2.3.0.json",
-      "sha256": "30cd89c3c876fba7dfcd77ac50e33d58872b25f4e175dad040ddff3a255c8c5e",
-      "icon": "icons/com.nightvibes33.watusilite.png"
-    },
-    {
       "id": "com.nightvibes33.duobar",
       "name": "DuoBar (ZYN Fix)",
       "version": "2.0.1",
