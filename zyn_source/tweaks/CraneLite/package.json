@@ -1,7 +1,7 @@
 {
   "id": "com.nightvibes33.cranelite",
   "name": "CraneLite",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "author": "ZYN",
   "description": "Multiple local data containers per app for jinsb \u2014 long-press any app icon and tap Containers to create fresh login containers, switch between saved data slots, reset the active container, or jump straight to the container in Filza.",
   "section": "Utilities",
@@ -23,5 +23,5 @@
       "kind": "note"
     }
   ],
-  "changelog": "Replaces failed cfprefsd kill with live container-scoped NSUserDefaults pre-flush and post-swap resync across main app and all App Groups so fast container switching cannot bleed cached accounts."
+  "changelog": "Fixes bridged NSDictionary key enumeration in cfprefs sync, adds NSPropertyListSerialization fallback, and logs plist existence/load counts."
 }

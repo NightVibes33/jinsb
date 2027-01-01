@@ -1,4 +1,4 @@
-// CraneLite 1.0.12 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.13 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
 // Updates in 1.0.10: synchronous verified app termination via RBSTerminateRequest + FBProcessManager
@@ -6,7 +6,7 @@
 // so a running app can never overwrite another container mid-swap.
 
 (function () {
-  var VER = "1.0.12";
+  var VER = "1.0.13";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -510,28 +510,34 @@
   }
 
   function readPlistDict(plistPath) {
-    return safe(function () {
-      var fm = fmObj();
-      if (!fm || !fm.fileExistsAtPath_(plistPath)) return null;
-      var NSDict = cls("NSDictionary");
-      if (!NSDict) return null;
-      return NSDict.dictionaryWithContentsOfFile_(plistPath);
-    }, null);
-  }
-
-  function dictKeyList(nsDict) {
-    var out = [];
-    if (!nsDict) return out;
+    var res = { exists: false, dict: null, via: "none" };
     safe(function () {
-      var keys = nsDict.allKeys();
-      if (!keys) return;
-      var n = arrLen(keys);
-      for (var i = 0; i < n; i++) {
-        var k = strVal(arrAt(keys, i));
-        if (k) out.push(k);
+      var fm = fmObj();
+      if (!fm || !fm.fileExistsAtPath_(plistPath)) return;
+      res.exists = true;
+      var NSDict = cls("NSDictionary");
+      if (NSDict) {
+        var d = safe(function () { return NSDict.dictionaryWithContentsOfFile_(plistPath); }, null);
+        if (d) {
+          res.dict = d;
+          res.via = "dict";
+          return;
+        }
+      }
+      var NSData = cls("NSData");
+      var NSPLS = cls("NSPropertyListSerialization");
+      if (NSData && NSPLS && hasSel(NSPLS, "propertyListWithData:options:format:error:")) {
+        var data = safe(function () { return NSData.dataWithContentsOfFile_(plistPath); }, null);
+        if (data) {
+          var obj = safe(function () { return NSPLS.propertyListWithData_options_format_error_(data, 0, 0, 0); }, null);
+          if (obj) {
+            res.dict = obj;
+            res.via = "pls";
+          }
+        }
       }
     });
-    return out;
+    return res;
   }
 
   function flushContainerDefaultsToDisk(meta) {
@@ -539,6 +545,9 @@
     var prevKeysByDomain = {};
     var opened = 0;
     var flushed = 0;
+    var existsCount = 0;
+    var loadedCount = 0;
+    var totalPrevKeys = 0;
     for (var i = 0; i < domains.length; i++) {
       var item = domains[i];
       var ud = openContainerDefaults(item.domain, item.containerPath);
@@ -546,16 +555,23 @@
         opened++;
         if (safe(function () { return !!ud.synchronize(); }, false)) flushed++;
       }
-      var dict = readPlistDict(item.plistPath);
-      prevKeysByDomain[item.domain] = dictKeyList(dict);
+      var pr = readPlistDict(item.plistPath);
+      if (pr.exists) existsCount++;
+      if (pr.dict) loadedCount++;
+      var ks = dictKeys(pr.dict);
+      prevKeysByDomain[item.domain] = ks;
+      totalPrevKeys += ks.length;
     }
-    log("[CraneLite] cfprefs pre-flush: opened=" + opened + "/" + domains.length + " flushed=" + flushed);
+    log("[CraneLite] cfprefs pre-flush: opened=" + opened + "/" + domains.length + " flushed=" + flushed + " exists=" + existsCount + " loaded=" + loadedCount + " keys=" + totalPrevKeys);
     return prevKeysByDomain;
   }
 
   function syncContainerDefaultsFromDisk(meta, prevKeysByDomain) {
     var domains = collectDefaultsDomains(meta);
     var synced = 0;
+    var existsCount = 0;
+    var loadedCount = 0;
+    var totalNewKeys = 0;
     var removed = 0;
     var setCount = 0;
     var t0 = Date.now();
@@ -564,8 +580,13 @@
       var ud = openContainerDefaults(item.domain, item.containerPath);
       if (!ud) continue;
 
-      var newDict = readPlistDict(item.plistPath);
-      var newKeys = dictKeyList(newDict);
+      var pr = readPlistDict(item.plistPath);
+      if (pr.exists) existsCount++;
+      if (pr.dict) loadedCount++;
+      var newDict = pr.dict;
+      var newKeys = dictKeys(newDict);
+      totalNewKeys += newKeys.length;
+
       var newKeyMap = {};
       for (var nk = 0; nk < newKeys.length; nk++) {
         newKeyMap[newKeys[nk]] = true;
@@ -583,7 +604,7 @@
       if (newDict && newKeys.length > 0) {
         for (var sk = 0; sk < newKeys.length; sk++) {
           var k = newKeys[sk];
-          var val = safe(function () { return newDict.objectForKey_(k); }, null);
+          var val = dictGet(newDict, k);
           if (val !== null && val !== undefined) {
             safe(function () { ud.setObject_forKey_(val, k); });
             setCount++;
@@ -594,7 +615,7 @@
       safe(function () { ud.synchronize(); });
       synced++;
     }
-    log("[CraneLite] cfprefs sync: domains=" + synced + "/" + domains.length + " removed=" + removed + " set=" + setCount + " in " + (Date.now() - t0) + "ms");
+    log("[CraneLite] cfprefs sync: domains=" + synced + "/" + domains.length + " exists=" + existsCount + " loaded=" + loadedCount + " newKeys=" + totalNewKeys + " removed=" + removed + " set=" + setCount + " in " + (Date.now() - t0) + "ms");
     return { synced: synced, total: domains.length, removed: removed, set: setCount };
   }
 
