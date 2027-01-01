@@ -1,9 +1,9 @@
 {
   "id": "com.nightvibes33.macbar",
   "name": "MacBar",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "author": "ZYN",
-  "description": "SpringBoard-native macOS Status Bar, Dock, and UI tweaks matching MacStatusBar&Dock's SpringBoard settings (menu bar size, opacity, auto-hide, Spotlight, Wi-Fi/Battery menus, Modern/Classic About window, Dock styles, icon scale, bottom gap, open-app dots, launch bounce, and Home Bar / Page Dots / Icon Labels / CC Grabber toggles).",
+  "description": "Port of BesiktasliSeba's MacStatusBar&Dock SpringBoard modules for jinsb: edge-to-edge MacBook-notch style menu bar replacing the stock status bar (Apple menu, About This iPhone, live Force Quit list, Go, Spotlight, Wi-Fi, Battery, Clock), authentic Mac OS X Glass Shelf & Frosted Dock styles, real running-app indicator dots, launch bounce, and Home Bar / Page Dots / Icon Labels / CC Grabber toggles.",
   "section": "Tweaks",
   "prefs": [
     {
@@ -11,17 +11,6 @@
       "title": "MacStatusBar",
       "kind": "switch",
       "default": true
-    },
-    {
-      "key": "menuBarSize",
-      "title": "Menu Bar Size",
-      "kind": "choice",
-      "options": [
-        "Small",
-        "Medium",
-        "Large"
-      ],
-      "default": "Small"
     },
     {
       "key": "backgroundMode",
@@ -108,7 +97,7 @@
         "Glass Shelf",
         "Frosted"
       ],
-      "default": "Default"
+      "default": "Glass Shelf"
     },
     {
       "key": "dockBackgroundOpacity",
@@ -196,5 +185,5 @@
       "default": false
     }
   ],
-  "changelog": "Matched MacStatusBar&Dock's SpringBoard settings and behavior 1:1 (menu bar size/background/opacity/auto-hide, Wi-Fi & Battery menus, battery % in icon, Modern/Classic About window, Dock styles/opacity/icon size/bottom gap/auto-hide/bounce/open-app dots, plus Home Bar, Page Dots, Icon Labels, CC Grabber, and Lock Screen status bar toggles)."
+  "changelog": "Complete rebuild from BesiktasliSeba/MacStatusBarAndDock source: edge-to-edge top menu bar at y=0 replacing the stock status bar (MacBook-notch split around Dynamic Island on iPhone), real 3D Mac OS X Glass Shelf & Frosted Dock styles, real SBApplicationController running-app dots & Force Quit panel."
 }
