@@ -1,15 +1,16 @@
-// CraneLite 1.0.4 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.5 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
-// Updates in 1.0.4: full App Group container isolation per slot, full non-system data container
-// root swapping, safer 0.6s post-kill wait before moving files, and async launch freeze fix.
+// Updates in 1.0.5: instant same-directory App Group swaps (fixes 2-min freeze), non-blocking
+// shortcut & UIControl hooks, native in-process app launch, and resilient window re-activation.
 
 (function () {
-  var VER = "1.0.4";
+  var VER = "1.0.5";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
   var STORE_DIR = ".zyn_cranelite";
+  var GROUP_STORE_DIR = ".zyn_cranelite_grp";
   var MANAGED_DIRS = ["Documents", "Library", "tmp"];
 
   var enabled = true;
@@ -230,17 +231,8 @@
 
   function launchAppAsync(bid) {
     if (!bid) return;
-    after(0.08, function () {
-      safe(function () {
-        var FBS = cls("FBSOpenApplicationService");
-        if (FBS && hasSel(FBS, "serviceWithDefaultShellEndpoint")) {
-          var svc = FBS.serviceWithDefaultShellEndpoint();
-          if (svc && hasSel(svc, "openApplication:withOptions:completion:")) {
-            svc.openApplication_withOptions_completion_(bid, null, null);
-            log("[CraneLite] launch " + bid + " via FBSOpenApplicationService");
-            return;
-          }
-        }
+    after(0.12, function () {
+      try {
         var app = cls("UIApplication").sharedApplication();
         if (app && hasSel(app, "launchApplicationWithIdentifier:suspended:")) {
           app.launchApplicationWithIdentifier_suspended_(bid, false);
@@ -254,9 +246,13 @@
           if (uc && hasSel(uc, "activateApplication:fromIcon:location:activationSettings:actions:")) {
             uc.activateApplication_fromIcon_location_activationSettings_actions_(sbApp, null, 0, null, null);
             log("[CraneLite] launch " + bid + " via SBUIController");
+            return;
           }
         }
-      });
+        log("[CraneLite] launch unavailable for " + bid);
+      } catch (e) {
+        log("[CraneLite] launch error for " + bid + ": " + String(e));
+      }
     });
   }
 
@@ -579,9 +575,13 @@
 
   function isProtectedEntry(name) {
     if (!name || name === "." || name === "..") return true;
-    if (name === STORE_DIR) return true;
+    if (name === STORE_DIR || name === GROUP_STORE_DIR) return true;
     if (name.indexOf(".com.apple.") === 0) return true;
     return false;
+  }
+
+  function localGroupSlotDir(groupPath, slotId) {
+    return groupPath + "/" + GROUP_STORE_DIR + "/" + slotId;
   }
 
   function listDirEntries(dirPath) {
@@ -681,7 +681,8 @@
       var g = groups[i];
       if (!g || !g.path || !safe(function () { return !!fm.fileExistsAtPath_(g.path); }, false)) continue;
 
-      var curGSlot = groupSlotDir(meta.dataPath, fromSlotId, g.id);
+      // Store slot inside the App Group's own directory so moveItem is an O(1) same-container rename()
+      var curGSlot = localGroupSlotDir(g.path, fromSlotId);
       if (!ensureDir(curGSlot)) {
         log("[CraneLite] group slot ensureDir failed: " + g.id);
         continue;
@@ -700,7 +701,14 @@
       }
       if (groupFailed) continue;
 
-      var dstGSlot = groupSlotDir(meta.dataPath, toSlotId, g.id);
+      var dstGSlot = localGroupSlotDir(g.path, toSlotId);
+      if (!safe(function () { return !!fm.fileExistsAtPath_(dstGSlot); }, false)) {
+        // Fallback for any slot saved by 1.0.4 inside dataPath
+        var legacySlot = groupSlotDir(meta.dataPath, toSlotId, g.id);
+        if (safe(function () { return !!fm.fileExistsAtPath_(legacySlot); }, false)) {
+          dstGSlot = legacySlot;
+        }
+      }
       if (safe(function () { return !!fm.fileExistsAtPath_(dstGSlot); }, false)) {
         var dstItems = listDirEntries(dstGSlot);
         for (var k = 0; k < dstItems.length; k++) {
@@ -737,6 +745,7 @@
   }
 
   function performContainerSwap(meta, targetId) {
+    var t0 = Date.now();
     var dataPath = meta.dataPath;
     var m = readManifest(dataPath);
     if (m.active === targetId) return { ok: true, msg: "Already active", manifest: m };
@@ -794,7 +803,7 @@
       return { ok: false, msg: "Swapped, but manifest save failed" };
     }
 
-    log("[CraneLite] switched " + meta.bid + " -> " + target.name + " (" + targetId + ") groups=" + gRes.swapped + "/" + gRes.total);
+    log("[CraneLite] switched " + meta.bid + " -> " + target.name + " (" + targetId + ") groups=" + gRes.swapped + "/" + gRes.total + " in " + (Date.now() - t0) + "ms");
     var suffix = gRes.swapped > 0 ? (" (+" + gRes.swapped + " groups)") : "";
     return { ok: true, msg: "Switched to " + target.name + suffix, manifest: m };
   }
@@ -878,6 +887,12 @@
 
     removeItem(slotsDir(dataPath) + "/" + targetId);
     removeItem(groupsRootDir(dataPath) + "/" + targetId);
+    var groups = meta.appGroups || [];
+    for (var gi = 0; gi < groups.length; gi++) {
+      if (groups[gi] && groups[gi].path) {
+        removeItem(localGroupSlotDir(groups[gi].path, targetId));
+      }
+    }
     var next = [];
     for (var i = 0; i < m.containers.length; i++) {
       if (m.containers[i].id !== targetId) next.push(m.containers[i]);
@@ -912,11 +927,20 @@
   }
 
   function ensureSheetWindow(sw, sh) {
+    var scene = getActiveWindowScene();
     if (sheetWindow && sheetHost) {
-      safe(function () { sheetWindow.setUserInteractionEnabled_(true); });
+      safe(function () {
+        if (scene && hasSel(sheetWindow, "setWindowScene:")) {
+          var curScene = hasSel(sheetWindow, "windowScene") ? sheetWindow.windowScene() : null;
+          if (!curScene) sheetWindow.setWindowScene_(scene);
+        }
+        sheetWindow.setFrame_([0, 0, sw, sh]);
+        sheetWindow.setWindowLevel_(2006);
+        sheetWindow.setAlpha_(1.0);
+        sheetWindow.setUserInteractionEnabled_(true);
+      });
       return true;
     }
-    var scene = getActiveWindowScene();
     var win = scene ? safe(function () { return cls("UIWindow").alloc().initWithWindowScene_(scene); }, null) : null;
     if (!win) win = cls("UIWindow").alloc().initWithFrame_([0, 0, sw, sh]);
     if (!win) return false;
@@ -960,7 +984,8 @@
         if (activeOverlay) {
           var t = safe(function () { return self.tag(); }, 0);
           if (t >= TAG_BASE && t < TAG_MAX && activeHandlers[t]) {
-            activeHandlers[t]();
+            var fn = activeHandlers[t];
+            after(0.02, function () { safe(fn); });
             return;
           }
         }
@@ -1289,8 +1314,13 @@
             }
             regTap(delBtn, function () {
               if (isBusy) return;
-              var r = deleteInactiveContainer(meta, cItem.id);
-              presentContainersSheet(iconView, bid, r.msg);
+              isBusy = true;
+              showToast("Deleting " + cItem.name + "...");
+              after(0.04, function () {
+                var r = safe(function () { return deleteInactiveContainer(meta, cItem.id); }, { ok: false, msg: "Delete failed" });
+                isBusy = false;
+                presentContainersSheet(iconView, bid, r.msg);
+              });
             });
             card.addSubview_(delBtn);
           }
@@ -1319,6 +1349,7 @@
 
     sheetHost.addSubview_(overlay);
     sheetWindow.setHidden_(false);
+    safe(function () { if (hasSel(sheetWindow, "makeKeyAndVisible")) sheetWindow.makeKeyAndVisible(); });
     if (initialToast) showToast(initialToast);
 
     // Lightweight swipe-down watcher (runs ONLY while sheet is open; zero global UIScrollView hooks)
@@ -1336,6 +1367,10 @@
     stopDismissPoll = function () { pollAlive = false; };
     function pollTick() {
       if (!pollAlive || isDismissing || sheetGen !== myGen || !activeOverlay) return;
+      if (isBusy) {
+        after(0.15, pollTick);
+        return;
+      }
       var oy = readScrollY();
       if (oy !== null) {
         var a = Math.max(0.0, Math.min(1.0, oy / openOffset));
@@ -1353,13 +1388,17 @@
   }
 
   function safeOpenSheet(iconView, bid) {
-    if (!bid || isPresenting) return;
+    if (!bid) return;
     var now = Date.now();
-    if (now - lastTapMs < 800) return;
+    if (isPresenting && (now - lastTapMs < 3000)) return;
+    if (now - lastTapMs < 450) return;
     isPresenting = true;
+    isBusy = false;
     lastTapMs = now;
     try {
       presentContainersSheet(iconView, bid, null);
+    } catch (e) {
+      log("[CraneLite] present error: " + String(e));
     } finally {
       lastTapMs = Date.now();
       isPresenting = false;
@@ -1418,7 +1457,8 @@
     hook("SBHIconViewApplicationShortcutsContextMenuProvider", "shouldActivateApplicationShortcutItem:atIndex:forIconView:", function (self, orig, item, idx, iconView) {
       if (enabled && isCraneItem(item)) {
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
-        safeOpenSheet(iconView, bid);
+        log("[CraneLite] tapped shortcut for " + bid);
+        after(0.03, function () { safeOpenSheet(iconView, bid); });
         return false;
       }
       return orig();
@@ -1428,7 +1468,8 @@
     hook("+SBHIconViewApplicationShortcutsContextMenuProvider", "activateShortcut:withBundleIdentifier:forIconView:", function (self, orig, item, bid, iconView) {
       if (enabled && isCraneItem(item)) {
         var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
-        safeOpenSheet(iconView, targetBid);
+        log("[CraneLite] activated shortcut for " + targetBid);
+        after(0.03, function () { safeOpenSheet(iconView, targetBid); });
         return;
       }
       orig();
