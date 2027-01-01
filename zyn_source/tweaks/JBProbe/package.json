@@ -1,0 +1,10 @@
+{
+  "id": "com.nightvibes33.jbprobe",
+  "name": "JBProbe",
+  "version": "1.0.0",
+  "author": "ZYN",
+  "description": "Diagnostic probe that logs SpringBoard read/write access for /private/var/jb and /private/var/mobile in jinsb.",
+  "section": "Utilities",
+  "prefs": [],
+  "changelog": "Initial diagnostic probe for /private/var/jb and /private/var/mobile access."
+}
