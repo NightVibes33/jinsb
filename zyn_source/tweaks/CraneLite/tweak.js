@@ -1,11 +1,11 @@
-// CraneLite 1.0.6 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.7 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
 // Updates in 1.0.5: instant same-directory App Group swaps (fixes 2-min freeze), non-blocking
 // shortcut & UIControl hooks, native in-process app launch, and resilient window re-activation.
 
 (function () {
-  var VER = "1.0.6";
+  var VER = "1.0.7";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -576,6 +576,7 @@
   function isProtectedEntry(name) {
     if (!name || name === "." || name === "..") return true;
     if (name === STORE_DIR || name === GROUP_STORE_DIR) return true;
+    if (name === "SystemData" || name === "StoreKit") return true;
     if (name.indexOf(".com.apple.") === 0) return true;
     return false;
   }
@@ -775,7 +776,9 @@
       if (safe(function () { return !!fm.fileExistsAtPath_(livePath); }, false)) {
         if (!moveItem(livePath, stashPath)) {
           log("[CraneLite] failed moving " + livePath + " -> " + stashPath);
-          return { ok: false, msg: "Failed moving " + dirName };
+          if (dirName === "Documents" || dirName === "Library") {
+            return { ok: false, msg: "Failed moving " + dirName };
+          }
         }
       }
     }
@@ -1457,7 +1460,7 @@
       if (enabled && isCraneItem(item)) {
         var bid = getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, "");
         log("[CraneLite] tapped shortcut for " + bid);
-        after(0.03, function () { safeOpenSheet(iconView, bid); });
+        after(0.03, function () { safeOpenSheet(null, bid); });
         return false;
       }
       return orig();
@@ -1468,7 +1471,7 @@
       if (enabled && isCraneItem(item)) {
         var targetBid = bid ? strVal(bid) : (getBundleID(iconView) || safe(function () { return strVal(item.bundleIdentifierToLaunch()); }, ""));
         log("[CraneLite] activated shortcut for " + targetBid);
-        after(0.03, function () { safeOpenSheet(iconView, targetBid); });
+        after(0.03, function () { safeOpenSheet(null, targetBid); });
         return;
       }
       orig();
