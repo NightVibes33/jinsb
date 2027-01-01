@@ -5,13 +5,14 @@
     {
       "id": "com.nightvibes33.jbprobe",
       "name": "JBProbe",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "ZYN",
-      "description": "Diagnostic probe that logs SpringBoard read/write access for /private/var/jb and /private/var/mobile in jinsb.",
+      "description": "Diagnostic probe that logs SpringBoard read, list, and write access across iOS system, container, and user directories.",
       "section": "Utilities",
-      "file": "packages/com.nightvibes33.jbprobe-1.0.0.json",
-      "sha256": "ae2917df9f0a48e2d56dfea5f61dd22db5401b82dd45cff362fde7a44c7e9d90",
-      "changelog": "Initial diagnostic probe for /private/var/jb and /private/var/mobile access."
+      "file": "packages/com.nightvibes33.jbprobe-1.0.1.json",
+      "size": 5820,
+      "sha256": "2030c136557c3e2ac3a6f760ec41748ffbfeb356087ec414542fba61fefcb32a",
+      "changelog": "Expanded directory sweep across root, system, temp, container, and mobile library folders with a compact summary."
     }
   ],
   "icon": "icon.png",

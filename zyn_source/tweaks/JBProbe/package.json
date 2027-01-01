@@ -1,10 +1,10 @@
 {
   "id": "com.nightvibes33.jbprobe",
   "name": "JBProbe",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "ZYN",
-  "description": "Diagnostic probe that logs SpringBoard read/write access for /private/var/jb and /private/var/mobile in jinsb.",
+  "description": "Diagnostic probe that logs SpringBoard read, list, and write access across iOS system, container, and user directories.",
   "section": "Utilities",
   "prefs": [],
-  "changelog": "Initial diagnostic probe for /private/var/jb and /private/var/mobile access."
+  "changelog": "Expanded directory sweep across root, system, temp, container, and mobile library folders with a compact summary."
 }
