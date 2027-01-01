@@ -1,12 +1,12 @@
-// CraneLite 1.0.9 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.10 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
-// Updates in 1.0.8: zero after() in open/tap/swap/launch/dismiss paths (fixes multi-minute
-// background timer stalls in jinsb), native UIScrollView scroll-end dismiss hook + instant
-// 0x0 window teardown (matching AppData 1.2.7), and instant O(1) same-directory App Group swaps.
+// Updates in 1.0.10: synchronous verified app termination via RBSTerminateRequest + FBProcessManager
+// (with NSSet-safe enumeration and abort-if-still-running guard) + atomic staged rollback swaps
+// so a running app can never overwrite another container mid-swap.
 
 (function () {
-  var VER = "1.0.9";
+  var VER = "1.0.10";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -71,6 +71,23 @@
     if (!arr) return null;
     if (Array.isArray(arr)) return arr[i];
     return safe(function () { return arr.objectAtIndex_(i); }, null);
+  }
+
+  function toArray(col) {
+    if (!col) return [];
+    if (Array.isArray(col)) return col;
+    var seq = col;
+    if (!hasSel(col, "objectAtIndex:") && hasSel(col, "allObjects")) {
+      seq = safe(function () { return col.allObjects(); }, null);
+    }
+    if (!seq) return [];
+    var out = [];
+    var n = arrLen(seq);
+    for (var i = 0; i < n; i++) {
+      var item = arrAt(seq, i);
+      if (item) out.push(item);
+    }
+    return out;
   }
 
   function dictKeys(dict) {
@@ -269,37 +286,183 @@
     }
   }
 
-  function killAppProcess(bid) {
-    if (!bid) return false;
-    var killed = false;
+  function findRunningAppProcesses(bid) {
+    var fbProcs = [];
+    var pids = [];
+    var rbsRunning = false;
+    if (!bid) return { running: false, fbProcs: fbProcs, pids: pids };
+
     safe(function () {
       var PM = cls("FBProcessManager");
       if (!PM || !hasSel(PM, "sharedInstance")) return;
       var pm = PM.sharedInstance();
       if (!pm) return;
-      var procs = null;
+      var raw = null;
       if (hasSel(pm, "applicationProcessesForBundleIdentifier:")) {
-        procs = pm.applicationProcessesForBundleIdentifier_(bid);
-      } else if (hasSel(pm, "allApplicationProcesses")) {
-        procs = pm.allApplicationProcesses();
+        raw = pm.applicationProcessesForBundleIdentifier_(bid);
       }
-      if (!procs) return;
-      var n = arrLen(procs);
-      for (var i = 0; i < n; i++) {
-        var p = arrAt(procs, i);
+      var list = toArray(raw);
+      if (list.length === 0 && hasSel(pm, "processesForBundleIdentifier:")) {
+        list = toArray(pm.processesForBundleIdentifier_(bid));
+      }
+      if (list.length === 0 && hasSel(pm, "allApplicationProcesses")) {
+        list = toArray(pm.allApplicationProcesses());
+      }
+      for (var i = 0; i < list.length; i++) {
+        var p = list[i];
         if (!p) continue;
-        var pBid = safe(function () { return hasSel(p, "bundleIdentifier") ? cleanStr(strVal(p.bundleIdentifier())) : ""; }, "");
+        var pBid = safe(function () {
+          return hasSel(p, "bundleIdentifier") ? cleanStr(strVal(p.bundleIdentifier())) : "";
+        }, "");
         if (pBid && pBid !== bid) continue;
-        if (hasSel(p, "killForReason:andReport:withDescription:")) {
-          p.killForReason_andReport_withDescription_(1, false, "CraneLite container switch");
-          killed = true;
-        } else if (hasSel(p, "killForReason:andReport:withDescription:completion:")) {
-          p.killForReason_andReport_withDescription_completion_(1, false, "CraneLite container switch", null);
-          killed = true;
+        var alive = true;
+        if (hasSel(p, "isRunning")) {
+          alive = safe(function () { return !!p.isRunning(); }, true);
+        } else if (hasSel(p, "isFinishedLaunching")) {
+          alive = safe(function () { return !!p.isFinishedLaunching(); }, true);
+        }
+        var pid = safe(function () { return hasSel(p, "pid") ? numVal(p.pid()) : 0; }, 0);
+        if (alive || pid > 0) {
+          fbProcs.push(p);
+          if (pid > 0 && pids.indexOf(pid) === -1) pids.push(pid);
         }
       }
     });
-    return killed;
+
+    safe(function () {
+      var Pred = cls("RBSProcessPredicate");
+      var Handle = cls("RBSProcessHandle");
+      if (!Pred || !Handle || !hasSel(Pred, "predicateMatchingBundleIdentifier:")) return;
+      var pred = Pred.predicateMatchingBundleIdentifier_(bid);
+      if (!pred) return;
+      if (hasSel(Handle, "handleForPredicate:error:")) {
+        var h = safe(function () { return Handle.handleForPredicate_error_(pred, 0); }, null);
+        if (h) {
+          var isValid = !hasSel(h, "isValid") || safe(function () { return !!h.isValid(); }, false);
+          var hPid = safe(function () { return hasSel(h, "pid") ? numVal(h.pid()) : 0; }, 0);
+          var taskState = safe(function () {
+            if (hasSel(h, "currentState")) {
+              var cs = h.currentState();
+              if (cs && hasSel(cs, "taskState")) return numVal(cs.taskState());
+            }
+            return -1;
+          }, -1);
+          // RBSTaskState: 0=Unknown, 1=Terminated, 2=RunningScheduled, 3=Suspended, 4=Running
+          if (isValid && hPid > 0 && taskState !== 0 && taskState !== 1) {
+            rbsRunning = true;
+            if (pids.indexOf(hPid) === -1) pids.push(hPid);
+          }
+        }
+      }
+    });
+
+    return {
+      running: fbProcs.length > 0 || rbsRunning,
+      fbProcs: fbProcs,
+      pids: pids
+    };
+  }
+
+  function sleepSyncSec(sec) {
+    safe(function () {
+      var NT = cls("NSThread");
+      if (NT && hasSel(NT, "sleepForTimeInterval:")) {
+        NT.sleepForTimeInterval_(sec);
+      }
+    });
+  }
+
+  function killAndWaitApp(bid, appName) {
+    if (!bid) return { ok: true, wasRunning: false, stillRunning: false };
+    var t0 = Date.now();
+    var st0 = findRunningAppProcesses(bid);
+    var wasRunning = st0.running;
+    var rbsOk = false;
+    var fbKilled = false;
+    var fbsKilled = false;
+
+    // 1. Native RunningBoardServices synchronous terminate (iOS 13-27)
+    safe(function () {
+      var Pred = cls("RBSProcessPredicate");
+      var Ctx = cls("RBSTerminateContext");
+      var Req = cls("RBSTerminateRequest");
+      if (!Pred || !Ctx || !Req || !hasSel(Pred, "predicateMatchingBundleIdentifier:")) return;
+      var pred = Pred.predicateMatchingBundleIdentifier_(bid);
+      if (!pred) return;
+      var ctx = null;
+      if (hasSel(Ctx, "defaultContextWithExplanation:")) {
+        ctx = Ctx.defaultContextWithExplanation_("CraneLite container switch");
+      } else {
+        ctx = Ctx.alloc().init();
+        if (ctx && hasSel(ctx, "setExplanation:")) ctx.setExplanation_("CraneLite container switch");
+      }
+      if (!ctx) return;
+      if (hasSel(ctx, "setReportType:")) safe(function () { ctx.setReportType_(0); });
+      if (hasSel(ctx, "setMaximumTerminationResistance:")) safe(function () { ctx.setMaximumTerminationResistance_(40); });
+      var reqAlloc = Req.alloc();
+      if (reqAlloc && hasSel(reqAlloc, "initWithPredicate:context:")) {
+        var req = reqAlloc.initWithPredicate_context_(pred, ctx);
+        if (req && hasSel(req, "execute:")) {
+          rbsOk = !!safe(function () { return req.execute_(0); }, false);
+        }
+      }
+    });
+
+    // 2. FrontBoard FBProcessManager fallback
+    if (st0.fbProcs.length > 0) {
+      for (var i = 0; i < st0.fbProcs.length; i++) {
+        var p = st0.fbProcs[i];
+        safe(function () {
+          if (hasSel(p, "killForReason:andReport:withDescription:")) {
+            p.killForReason_andReport_withDescription_(1, false, "CraneLite container switch");
+            fbKilled = true;
+          } else if (hasSel(p, "killForReason:andReport:withDescription:completion:")) {
+            p.killForReason_andReport_withDescription_completion_(1, false, "CraneLite container switch", null);
+            fbKilled = true;
+          }
+        });
+      }
+    }
+
+    // 3. FBSSystemService fallback if still alive
+    var checkAfterKill = findRunningAppProcesses(bid);
+    if (checkAfterKill.running) {
+      safe(function () {
+        var SS = cls("FBSSystemService");
+        if (!SS || !hasSel(SS, "sharedService")) return;
+        var ss = SS.sharedService();
+        if (ss && hasSel(ss, "terminateApplication:forReason:andReport:withDescription:")) {
+          ss.terminateApplication_forReason_andReport_withDescription_(bid, 1, false, "CraneLite container switch");
+          fbsKilled = true;
+        }
+      });
+    }
+
+    // 4. Synchronous wait until kernel/RunningBoard finishes process exit (max 650ms, zero after())
+    var stillRunning = findRunningAppProcesses(bid).running;
+    if (stillRunning || wasRunning || rbsOk || fbKilled || fbsKilled) {
+      for (var w = 0; w < 13 && stillRunning; w++) {
+        sleepSyncSec(0.05);
+        stillRunning = findRunningAppProcesses(bid).running;
+      }
+      if (!stillRunning && (wasRunning || rbsOk || fbKilled || fbsKilled)) {
+        // Brief settle so open file descriptors / SQLite WAL locks close before rename()
+        sleepSyncSec(0.08);
+      }
+    }
+
+    var elapsed = Date.now() - t0;
+    log("[CraneLite] kill " + bid + ": wasRunning=" + wasRunning + " pids=[" + st0.pids.join(",") + "] rbs=" + rbsOk + " fb=" + fbKilled + " fbs=" + fbsKilled + " stillRunning=" + stillRunning + " waited=" + elapsed + "ms");
+
+    if (stillRunning) {
+      return {
+        ok: false,
+        wasRunning: wasRunning,
+        stillRunning: true,
+        msg: "Close " + (appName || "app") + " in App Switcher first"
+      };
+    }
+    return { ok: true, wasRunning: wasRunning, stillRunning: false };
   }
 
   // ---- Palette ----
@@ -558,6 +721,100 @@
     return safe(function () { return !!fm.moveItemAtPath_toPath_error_(src, dst, 0); }, false);
   }
 
+  function moveItemSafe(src, dst) {
+    var fm = fmObj();
+    if (!fm || !safe(function () { return !!fm.fileExistsAtPath_(src); }, false)) return false;
+    if (safe(function () { return !!fm.fileExistsAtPath_(dst); }, false)) return false;
+    return safe(function () { return !!fm.moveItemAtPath_toPath_error_(src, dst, 0); }, false);
+  }
+
+  // Atomic staged swap: never deletes prevSlotDir until all live entries are safely moved,
+  // and rolls back cleanly if any move fails mid-swap.
+  function atomicStashAndRestore(baseDir, prevSlotDir, nextSlotDir, stagingParentDir, label) {
+    var fm = fmObj();
+    if (!fm || !ensureDir(stagingParentDir)) {
+      return { ok: false, movedOut: 0, movedIn: 0, msg: "Failed to prepare staging" };
+    }
+
+    var stamp = String(Date.now()) + "_" + String(Math.floor(Math.random() * 10000));
+    var stageDir = stagingParentDir + "/.stage_" + stamp;
+    var backupDir = stagingParentDir + "/.bak_" + stamp;
+    if (!ensureDir(stageDir)) {
+      return { ok: false, movedOut: 0, movedIn: 0, msg: "Failed to create staging dir" };
+    }
+
+    // Step 1: Move all non-protected live entries into fresh empty stageDir
+    var liveEntries = listDirEntries(baseDir);
+    var movedOut = [];
+    for (var i = 0; i < liveEntries.length; i++) {
+      var entry = liveEntries[i];
+      if (isProtectedEntry(entry)) continue;
+      var srcPath = baseDir + "/" + entry;
+      var stgPath = stageDir + "/" + entry;
+      if (!safe(function () { return !!fm.fileExistsAtPath_(srcPath); }, false)) continue;
+      if (!moveItemSafe(srcPath, stgPath)) {
+        log("[CraneLite] " + label + " stash failed on " + entry + "; rolling back " + movedOut.length + " entries");
+        for (var r = movedOut.length - 1; r >= 0; r--) {
+          moveItemSafe(stageDir + "/" + movedOut[r], baseDir + "/" + movedOut[r]);
+        }
+        removeItem(stageDir);
+        return { ok: false, movedOut: 0, movedIn: 0, msg: "Busy: failed moving " + entry };
+      }
+      movedOut.push(entry);
+    }
+
+    // Step 2: Atomically commit stageDir -> prevSlotDir (preserving old prevSlotDir in backupDir until rename succeeds)
+    var hadPrevSlot = safe(function () { return !!fm.fileExistsAtPath_(prevSlotDir); }, false);
+    if (hadPrevSlot) {
+      if (!moveItemSafe(prevSlotDir, backupDir)) {
+        log("[CraneLite] " + label + " failed backing up previous slot; rolling back");
+        for (var r2 = movedOut.length - 1; r2 >= 0; r2--) {
+          moveItemSafe(stageDir + "/" + movedOut[r2], baseDir + "/" + movedOut[r2]);
+        }
+        removeItem(stageDir);
+        return { ok: false, movedOut: 0, movedIn: 0, msg: "Failed backing up slot" };
+      }
+    }
+
+    if (!moveItemSafe(stageDir, prevSlotDir)) {
+      log("[CraneLite] " + label + " failed committing stageDir -> prevSlotDir; rolling back");
+      if (hadPrevSlot) moveItemSafe(backupDir, prevSlotDir);
+      for (var r3 = movedOut.length - 1; r3 >= 0; r3--) {
+        moveItemSafe(stageDir + "/" + movedOut[r3], baseDir + "/" + movedOut[r3]);
+      }
+      removeItem(stageDir);
+      return { ok: false, movedOut: 0, movedIn: 0, msg: "Failed saving slot" };
+    }
+    if (hadPrevSlot) removeItem(backupDir);
+
+    // Step 3: Move all non-protected entries from nextSlotDir -> baseDir
+    var movedIn = [];
+    if (nextSlotDir && safe(function () { return !!fm.fileExistsAtPath_(nextSlotDir); }, false)) {
+      var slotEntries = listDirEntries(nextSlotDir);
+      for (var k = 0; k < slotEntries.length; k++) {
+        var dn = slotEntries[k];
+        if (isProtectedEntry(dn)) continue;
+        var sp = nextSlotDir + "/" + dn;
+        var lp = baseDir + "/" + dn;
+        if (!safe(function () { return !!fm.fileExistsAtPath_(sp); }, false)) continue;
+        if (!moveItemSafe(sp, lp)) {
+          log("[CraneLite] " + label + " restore failed on " + dn + "; rolling back swap");
+          for (var rb = movedIn.length - 1; rb >= 0; rb--) {
+            moveItemSafe(baseDir + "/" + movedIn[rb], nextSlotDir + "/" + movedIn[rb]);
+          }
+          // Restore prevSlotDir entries back to live baseDir
+          for (var rb2 = movedOut.length - 1; rb2 >= 0; rb2--) {
+            moveItemSafe(prevSlotDir + "/" + movedOut[rb2], baseDir + "/" + movedOut[rb2]);
+          }
+          return { ok: false, movedOut: 0, movedIn: 0, msg: "Restore failed on " + dn };
+        }
+        movedIn.push(dn);
+      }
+    }
+
+    return { ok: true, movedOut: movedOut.length, movedIn: movedIn.length };
+  }
+
   function createFreshStandardDirs(dataPath) {
     ensureDir(dataPath + "/Documents");
     ensureDir(dataPath + "/Library");
@@ -695,26 +952,8 @@
       var g = groups[i];
       if (!g || !g.path || !safe(function () { return !!fm.fileExistsAtPath_(g.path); }, false)) continue;
 
-      // Store slot inside the App Group's own directory so moveItem is an O(1) same-container rename()
+      var groupStoreRoot = g.path + "/" + GROUP_STORE_DIR;
       var curGSlot = localGroupSlotDir(g.path, fromSlotId);
-      if (!ensureDir(curGSlot)) {
-        log("[CraneLite] group slot ensureDir failed: " + g.id);
-        continue;
-      }
-
-      var liveItems = listDirEntries(g.path);
-      var groupFailed = false;
-      for (var j = 0; j < liveItems.length; j++) {
-        var entry = liveItems[j];
-        if (isProtectedEntry(entry)) continue;
-        if (!moveItem(g.path + "/" + entry, curGSlot + "/" + entry)) {
-          log("[CraneLite] group stash skipped (read-only?): " + g.id + "/" + entry);
-          groupFailed = true;
-          break;
-        }
-      }
-      if (groupFailed) continue;
-
       var dstGSlot = localGroupSlotDir(g.path, toSlotId);
       if (!safe(function () { return !!fm.fileExistsAtPath_(dstGSlot); }, false)) {
         var legacySlot = groupSlotDir(meta.dataPath, toSlotId, g.id);
@@ -722,15 +961,13 @@
           dstGSlot = legacySlot;
         }
       }
-      if (safe(function () { return !!fm.fileExistsAtPath_(dstGSlot); }, false)) {
-        var dstItems = listDirEntries(dstGSlot);
-        for (var k = 0; k < dstItems.length; k++) {
-          var dEntry = dstItems[k];
-          if (isProtectedEntry(dEntry)) continue;
-          moveItem(dstGSlot + "/" + dEntry, g.path + "/" + dEntry);
-        }
+
+      var r = atomicStashAndRestore(g.path, curGSlot, dstGSlot, groupStoreRoot, "group:" + g.id);
+      if (r.ok) {
+        swapped++;
+      } else {
+        log("[CraneLite] group swap skipped (" + g.id + "): " + r.msg);
       }
-      swapped++;
     }
     return { swapped: swapped, total: groups.length };
   }
@@ -773,41 +1010,13 @@
     if (!target) return { ok: false, msg: "Container not found" };
 
     var prevActive = m.active;
-    var curSlot = slotsDir(dataPath) + "/" + prevActive;
-    if (!ensureDir(curSlot)) return { ok: false, msg: "Failed to create slot" };
+    var sRoot = slotsDir(dataPath);
+    var curSlot = sRoot + "/" + prevActive;
+    var dstSlot = sRoot + "/" + targetId;
 
-    var fm = fmObj();
-    var liveEntries = listDirEntries(dataPath);
-    if (liveEntries.length === 0) liveEntries = MANAGED_DIRS.slice();
-
-    for (var d = 0; d < liveEntries.length; d++) {
-      var dirName = liveEntries[d];
-      if (isProtectedEntry(dirName)) continue;
-      var livePath = dataPath + "/" + dirName;
-      var stashPath = curSlot + "/" + dirName;
-      if (safe(function () { return !!fm.fileExistsAtPath_(livePath); }, false)) {
-        if (!moveItem(livePath, stashPath)) {
-          log("[CraneLite] failed moving " + livePath + " -> " + stashPath);
-          if (dirName === "Documents" || dirName === "Library") {
-            return { ok: false, msg: "Failed moving " + dirName };
-          }
-        }
-      }
-    }
-
-    var dstSlot = slotsDir(dataPath) + "/" + targetId;
-    var hasSlot = safe(function () { return !!fm.fileExistsAtPath_(dstSlot); }, false);
-    if (hasSlot) {
-      var slotEntries = listDirEntries(dstSlot);
-      for (var d2 = 0; d2 < slotEntries.length; d2++) {
-        var dn = slotEntries[d2];
-        if (isProtectedEntry(dn)) continue;
-        var sp = dstSlot + "/" + dn;
-        var lp = dataPath + "/" + dn;
-        if (safe(function () { return !!fm.fileExistsAtPath_(sp); }, false)) {
-          moveItem(sp, lp);
-        }
-      }
+    var swapRes = atomicStashAndRestore(dataPath, curSlot, dstSlot, sRoot, "data:" + meta.bid);
+    if (!swapRes.ok) {
+      return { ok: false, msg: swapRes.msg || "Swap aborted safely" };
     }
     createFreshStandardDirs(dataPath);
 
@@ -818,7 +1027,7 @@
       return { ok: false, msg: "Swapped, but manifest save failed" };
     }
 
-    log("[CraneLite] switched " + meta.bid + " -> " + target.name + " (" + targetId + ") groups=" + gRes.swapped + "/" + gRes.total + " in " + (Date.now() - t0) + "ms");
+    log("[CraneLite] switched " + meta.bid + " " + prevActive + " (out=" + swapRes.movedOut + ") -> " + target.name + " (" + targetId + ", in=" + swapRes.movedIn + ") groups=" + gRes.swapped + "/" + gRes.total + " in " + (Date.now() - t0) + "ms");
     var suffix = gRes.swapped > 0 ? (" (+" + gRes.swapped + " groups)") : "";
     return { ok: true, msg: "Switched to " + target.name + suffix, manifest: m };
   }
@@ -830,7 +1039,10 @@
       log("[CraneLite] read-only container: " + dataPath);
       return { ok: false, msg: "Container is read-only (sandbox)" };
     }
-    killAppProcess(meta.bid);
+    var kRes = killAndWaitApp(meta.bid, meta.name);
+    if (!kRes.ok) {
+      return { ok: false, msg: kRes.msg };
+    }
     return safe(function () { return performContainerSwap(meta, targetId); }, { ok: false, msg: "Switch failed" });
   }
 
@@ -840,6 +1052,10 @@
     if (!ensureDir(slotsDir(dataPath))) {
       log("[CraneLite] read-only container: " + dataPath);
       return { ok: false, msg: "Container is read-only (sandbox)" };
+    }
+    var kRes = killAndWaitApp(meta.bid, meta.name);
+    if (!kRes.ok) {
+      return { ok: false, msg: kRes.msg };
     }
 
     var m = readManifest(dataPath);
@@ -852,7 +1068,7 @@
     if (!writeManifest(dataPath, m)) {
       return { ok: false, msg: "Could not save manifest" };
     }
-    return switchContainerNow(meta, newId);
+    return safe(function () { return performContainerSwap(meta, newId); }, { ok: false, msg: "Switch failed" });
   }
 
   function resetActiveContainerNow(meta) {
@@ -863,7 +1079,10 @@
       return { ok: false, msg: "Container is read-only (sandbox)" };
     }
 
-    killAppProcess(meta.bid);
+    var kRes = killAndWaitApp(meta.bid, meta.name);
+    if (!kRes.ok) {
+      return { ok: false, msg: kRes.msg };
+    }
     return safe(function () {
       var fm = fmObj();
       var liveEntries = listDirEntries(dataPath);
