@@ -4,14 +4,14 @@
   "packages": [
     {
       "id": "com.nightvibes33.watusilite",
-      "name": "Watusi Lite",
-      "version": "1.0.0",
-      "author": "NightVibes33",
-      "description": "Watusi-style privacy and chat tweaks for WhatsApp: freeze last seen, disable read receipts, hide typing, ghost status, no blue mic, anti-revoke, anti-view-once, save profile photos, unlimited pins, forward limit bypass, and hide Meta AI.",
+      "name": "WAImmortal (Watusi)",
+      "version": "2.0.0",
+      "author": "NightVibes33 (port of teebee1337/WAImmortal, MIT)",
+      "description": "Full WAImmortal port for WhatsApp with in-app WAImmortal Settings UI (top bar shield, Settings footer card, Shake to Open), Privacy, Calls & Chats, Interface, and Media toggles.",
       "section": "Apps",
       "app": "net.whatsapp.WhatsApp",
-      "file": "packages/com.nightvibes33.watusilite-1.0.0.json",
-      "sha256": "8c4c042b44921eaf6e3669cbf82e3bd89fe923a7070a9095e6b4eea30ae364f4"
+      "file": "packages/com.nightvibes33.watusilite-2.0.0.json",
+      "sha256": "3173bcc417464777656c2322ac161b835851556a820929261cd5b6caf6104bbf"
     }
   ],
   "icon": "icon.png",
