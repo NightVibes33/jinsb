@@ -1,11 +1,11 @@
 {
   "id": "com.nightvibes33.watusilite",
   "name": "WAImmortal (Watusi)",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "NightVibes33 (port of teebee1337/WAImmortal, MIT)",
   "section": "Apps",
   "app": "net.whatsapp.WhatsApp",
-  "description": "Full WAImmortal port for WhatsApp with in-app WAImmortal Settings UI (top bar shield, Settings footer card, Shake to Open), Privacy, Calls & Chats, Interface, and Media toggles.",
+  "description": "1:1 WAImmortal port for WhatsApp with official WAImmortal icon & Settings UI (large-title modal, branded header, top bar button, Settings footer card, Shake to Open), Archived Chats (Top/Bottom/Hidden), Privacy, Calls & Chats, Interface, and Media toggles.",
   "prefs": [
     { "key": "antiViewOnce", "title": "Anti-View-Once & Allow Screenshots", "kind": "switch", "default": true },
     { "key": "anonymousStatus", "title": "Ghost Status Viewing", "kind": "switch", "default": true },
@@ -20,11 +20,11 @@
     { "key": "hideMetaAIButton", "title": "Hide Meta AI Button", "kind": "switch", "default": true },
     { "key": "hideChannelsTab", "title": "Hide Updates Tab", "kind": "switch", "default": false },
     { "key": "hideCommunitiesTab", "title": "Hide Communities Tab", "kind": "switch", "default": false },
-    { "key": "hideArchivedChats", "title": "Hide Archived Chats", "kind": "switch", "default": false },
+    { "key": "archivedChatsPosition", "title": "Archived Chats Position", "kind": "choice", "options": ["Top", "Bottom", "Hidden"], "default": "Top" },
     { "key": "sendHaptics", "title": "Send Haptics", "kind": "switch", "default": true },
     { "key": "shakeToOpen", "title": "Shake to Open Settings", "kind": "switch", "default": true },
     { "key": "saveProfilePhoto", "title": "Save Profile Photos", "kind": "switch", "default": true },
     { "key": "hideOSUpdateBanner", "title": "Hide OS Update Banner", "kind": "switch", "default": true },
-    { "kind": "note", "title": "Open WhatsApp Settings (shield button or bottom card) or shake your iPhone to open WAImmortal Settings inside WhatsApp." }
+    { "kind": "note", "title": "Open WhatsApp Settings (top-left WAImmortal icon or bottom card) or shake your iPhone to open WAImmortal Settings inside WhatsApp." }
   ]
 }
