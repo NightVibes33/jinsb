@@ -1,4 +1,4 @@
-// CraneLite 1.0.8 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.9 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
 // Updates in 1.0.8: zero after() in open/tap/swap/launch/dismiss paths (fixes multi-minute
@@ -6,7 +6,7 @@
 // 0x0 window teardown (matching AppData 1.2.7), and instant O(1) same-directory App Group swaps.
 
 (function () {
-  var VER = "1.0.8";
+  var VER = "1.0.9";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -1192,12 +1192,7 @@
         fireHaptic(0);
         var r = createAndSwitchFreshContainerNow(meta);
         isBusy = false;
-        if (r.ok && pref("autoOpen")) {
-          dismissSheet();
-          launchAppNow(meta.bid);
-        } else {
-          presentContainersSheet(null, bid, r.msg);
-        }
+        presentContainersSheet(null, bid, r.msg);
       }
     ));
 
@@ -1298,12 +1293,7 @@
             isBusy = true;
             var r = switchContainerNow(meta, cItem.id);
             isBusy = false;
-            if (r.ok && pref("autoOpen")) {
-              dismissSheet();
-              launchAppNow(meta.bid);
-            } else {
-              presentContainersSheet(null, bid, r.msg);
-            }
+            presentContainersSheet(null, bid, r.msg);
           });
           card.addSubview_(rowBtn);
 

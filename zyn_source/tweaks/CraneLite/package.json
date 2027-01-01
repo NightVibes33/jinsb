@@ -1,9 +1,9 @@
 {
   "id": "com.nightvibes33.cranelite",
   "name": "CraneLite",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "author": "ZYN",
-  "description": "Multiple local data containers per app for jinsb \u2014 long-press any app icon and tap Containers to create fresh login containers, switch between saved data slots, reset the active container, or jump straight to the container in Filza.",
+  "description": "Multiple local data containers per app for jinsb — long-press any app icon and tap Containers to create fresh login containers, switch between saved data slots, reset the active container, or jump straight to the container in Filza.",
   "section": "Utilities",
   "prefs": [
     {
@@ -18,16 +18,10 @@
       "default": "Liquid Glass (Dark)"
     },
     {
-      "key": "autoOpen",
-      "title": "Auto-Open App After Switch",
-      "kind": "switch",
-      "default": false
-    },
-    {
       "key": "note",
       "title": "Long-press any app icon and tap Containers. Swaps all app data and App Group containers per slot (iOS Keychain is managed separately by iOS).",
       "kind": "note"
     }
   ],
-  "changelog": "Removed all background after() timers from opening, tapping, creating, switching, resetting, deleting, launching, and dismissing so everything runs instantaneously; matched AppData 1.2.7's instant 0x0 window teardown and native scroll-end swipe dismiss."
+  "changelog": "Disabled auto-launching the app when tapping or creating a container; stays in the Containers sheet until you tap Open App or dismiss."
 }
