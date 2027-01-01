@@ -3,16 +3,16 @@
   "description": "ZYN staging repository for testing new jinsb tweaks before promotion to ZYN Main.",
   "packages": [
     {
-      "id": "com.nightvibes33.jbprobe",
-      "name": "JBProbe",
-      "version": "1.0.1",
+      "id": "com.nightvibes33.macbar",
+      "name": "MacBar",
+      "version": "1.0.0",
       "author": "ZYN",
-      "description": "Diagnostic probe that logs SpringBoard read, list, and write access across iOS system, container, and user directories.",
-      "section": "Utilities",
-      "file": "packages/com.nightvibes33.jbprobe-1.0.1.json",
-      "size": 5820,
-      "sha256": "2030c136557c3e2ac3a6f760ec41748ffbfeb356087ec414542fba61fefcb32a",
-      "changelog": "Expanded directory sweep across root, system, temp, container, and mobile library folders with a compact summary."
+      "description": "macOS-style Liquid Glass menu bar and Dock for iPhone & iPad \u2014 Apple menu, About This iPhone, live active app name, Go app launcher, Spotlight, battery & clock popover, plus macOS Dock styling and open-app indicator dots.",
+      "section": "Tweaks",
+      "file": "packages/com.nightvibes33.macbar-1.0.0.json",
+      "size": 35923,
+      "sha256": "c37e0ff4c4aecf175b1f29a2f7857183f69dfff8621b00a57835bbd31b0219f8",
+      "changelog": "Initial release of MacBar \u2014 macOS-style Liquid Glass menu bar, Apple/Go/Status popovers, About This iPhone card, and macOS Dock styling with open-app dots."
     }
   ],
   "icon": "icon.png",

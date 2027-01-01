@@ -1,0 +1,56 @@
+{
+  "id": "com.nightvibes33.macbar",
+  "name": "MacBar",
+  "version": "1.0.0",
+  "author": "ZYN",
+  "description": "macOS-style Liquid Glass menu bar and Dock for iPhone & iPad — Apple menu, About This iPhone, live active app name, Go app launcher, Spotlight, battery & clock popover, plus macOS Dock styling and open-app indicator dots.",
+  "section": "Tweaks",
+  "prefs": [
+    {
+      "key": "theme",
+      "title": "Liquid Glass Style",
+      "kind": "choice",
+      "options": [
+        "Liquid Glass (Dark)",
+        "Liquid Glass (Light)",
+        "Clear Glass"
+      ],
+      "default": "Liquid Glass (Dark)"
+    },
+    {
+      "key": "barPosition",
+      "title": "Menu Bar Position",
+      "kind": "choice",
+      "options": [
+        "Below Island",
+        "Top Edge"
+      ],
+      "default": "Below Island"
+    },
+    {
+      "key": "showSeconds",
+      "title": "Show Seconds in Clock",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "macDock",
+      "title": "macOS Dock Rim & Shadow",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "runningDots",
+      "title": "Open App Dots in Dock",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "hideHomeBar",
+      "title": "Hide Home Indicator Bar",
+      "kind": "switch",
+      "default": false
+    }
+  ],
+  "changelog": "Initial release of MacBar — macOS-style Liquid Glass menu bar, Apple/Go/Status popovers, About This iPhone card, and macOS Dock styling with open-app dots."
+}
