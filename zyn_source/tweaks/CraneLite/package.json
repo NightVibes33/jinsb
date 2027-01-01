@@ -1,7 +1,7 @@
 {
   "id": "com.nightvibes33.cranelite",
   "name": "CraneLite",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "author": "ZYN",
   "description": "Multiple local data containers per app for jinsb \u2014 long-press any app icon and tap Containers to create fresh login containers, switch between saved data slots, reset the active container, or jump straight to the container in Filza.",
   "section": "Utilities",

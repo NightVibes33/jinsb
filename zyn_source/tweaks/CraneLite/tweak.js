@@ -1,11 +1,11 @@
-// CraneLite 1.0.5 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.6 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
 // Updates in 1.0.5: instant same-directory App Group swaps (fixes 2-min freeze), non-blocking
 // shortcut & UIControl hooks, native in-process app launch, and resilient window re-activation.
 
 (function () {
-  var VER = "1.0.5";
+  var VER = "1.0.6";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -1349,7 +1349,6 @@
 
     sheetHost.addSubview_(overlay);
     sheetWindow.setHidden_(false);
-    safe(function () { if (hasSel(sheetWindow, "makeKeyAndVisible")) sheetWindow.makeKeyAndVisible(); });
     if (initialToast) showToast(initialToast);
 
     // Lightweight swipe-down watcher (runs ONLY while sheet is open; zero global UIScrollView hooks)
