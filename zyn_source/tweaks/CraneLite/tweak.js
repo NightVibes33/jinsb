@@ -1,12 +1,11 @@
-// CraneLite 1.0.3 — Multiple local data containers per app for jinsb (iOS 27.0.1)
+// CraneLite 1.0.4 — Multiple local data containers per app for jinsb (iOS 27.0.1)
 // Long-press any app icon -> "Containers" to create fresh containers, switch saved data slots,
 // wipe the active container for a fresh login, or open the container in Filza.
-// Fixes in 1.0.3: removed synchronous LSApplicationWorkspace XPC calls that deadlocked SpringBoard
-// for ~30s and caused delayed random app launches; removed global UIScrollView hooks; async
-// kill -> wait -> swap -> relaunch pipeline; fixed double-open debounce and swipe-to-dismiss.
+// Updates in 1.0.4: full App Group container isolation per slot, full non-system data container
+// root swapping, safer 0.6s post-kill wait before moving files, and async launch freeze fix.
 
 (function () {
-  var VER = "1.0.3";
+  var VER = "1.0.4";
   var ITEM_TYPE = "com.nightvibes33.cranelite.open";
   var TAG_BASE = 774100;
   var TAG_MAX = 774980;
@@ -68,6 +67,23 @@
     if (!arr) return null;
     if (Array.isArray(arr)) return arr[i];
     return safe(function () { return arr.objectAtIndex_(i); }, null);
+  }
+
+  function dictKeys(dict) {
+    if (!dict) return [];
+    if (typeof dict === "object" && !hasSel(dict, "allKeys")) {
+      return Object.keys(dict);
+    }
+    return safe(function () {
+      var ks = dict.allKeys();
+      var out = [];
+      var c = arrLen(ks);
+      for (var i = 0; i < c; i++) {
+        var s = strVal(arrAt(ks, i));
+        if (s) out.push(s);
+      }
+      return out;
+    }, []);
   }
 
   function dictGet(dict, key) {
@@ -467,10 +483,40 @@
     if (!dataPath && proxy && hasSel(proxy, "dataContainerURL")) dataPath = safe(function () { return urlPath(proxy.dataContainerURL()); }, "");
     if (!dataPath) dataPath = scanContainerForBid("/private/var/mobile/Containers/Data/Application", bid);
 
+    var appGroups = [];
+    var seenGroups = {};
+    function extractGroupsFromDict(dict) {
+      if (!dict) return;
+      safe(function () {
+        var keys = dictKeys(dict);
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i];
+          if (!k || seenGroups[k]) continue;
+          var p = urlPath(dictGet(dict, k));
+          if (p) {
+            seenGroups[k] = true;
+            appGroups.push({ id: k, path: p });
+          }
+        }
+      });
+    }
+    if (rec && hasSel(rec, "groupContainerURLs")) {
+      extractGroupsFromDict(safe(function () { return rec.groupContainerURLs(); }, null));
+    }
+    if (appGroups.length === 0 && proxy && hasSel(proxy, "groupContainerURLs")) {
+      extractGroupsFromDict(safe(function () { return proxy.groupContainerURLs(); }, null));
+    }
+    if (appGroups.length > 1) {
+      appGroups.sort(function (a, b) {
+        return a.id.toLowerCase() < b.id.toLowerCase() ? -1 : 1;
+      });
+    }
+
     return {
       bid: bid,
       name: name,
       dataPath: dataPath,
+      appGroups: appGroups,
       iconImage: getIconImage(iconView, bid)
     };
   }
@@ -519,6 +565,41 @@
     return dataPath + "/" + STORE_DIR + "/slots";
   }
 
+  function groupsRootDir(dataPath) {
+    return dataPath + "/" + STORE_DIR + "/groups";
+  }
+
+  function safeGroupDirName(gid) {
+    return String(gid || "group").replace(/[^A-Za-z0-9._-]/g, "_");
+  }
+
+  function groupSlotDir(dataPath, slotId, gid) {
+    return groupsRootDir(dataPath) + "/" + slotId + "/" + safeGroupDirName(gid);
+  }
+
+  function isProtectedEntry(name) {
+    if (!name || name === "." || name === "..") return true;
+    if (name === STORE_DIR) return true;
+    if (name.indexOf(".com.apple.") === 0) return true;
+    return false;
+  }
+
+  function listDirEntries(dirPath) {
+    return safe(function () {
+      var fm = fmObj();
+      if (!fm || !fm.fileExistsAtPath_(dirPath)) return [];
+      var arr = fm.contentsOfDirectoryAtPath_error_(dirPath, 0);
+      if (!arr) return [];
+      var out = [];
+      var n = arrLen(arr);
+      for (var i = 0; i < n; i++) {
+        var s = cleanStr(strVal(arrAt(arr, i)));
+        if (s) out.push(s);
+      }
+      return out;
+    }, []);
+  }
+
   function readManifest(dataPath) {
     var def = {
       active: "default",
@@ -530,19 +611,20 @@
     var fm = fmObj();
     if (!fm || !safe(function () { return !!fm.fileExistsAtPath_(p); }, false)) return def;
 
-    var parsed = safe(function () {
-      var data = cls("NSData").dataWithContentsOfFile_(p);
-      if (!data) return null;
-      return cls("NSJSONSerialization").JSONObjectWithData_options_error_(data, 0, 0);
-    }, null);
+    var parsed = null;
+    var raw = safe(function () {
+      return cleanStr(strVal(cls("NSString").stringWithContentsOfFile_encoding_error_(p, 4, 0)));
+    }, "");
+    if (raw) {
+      try { parsed = JSON.parse(raw); } catch (e) { log("[CraneLite] manifest JSON.parse error: " + String(e)); }
+    }
 
     if (!parsed) {
-      var raw = safe(function () {
-        return cleanStr(strVal(cls("NSString").stringWithContentsOfFile_encoding_error_(p, 4, 0)));
-      }, "");
-      if (raw) {
-        try { parsed = JSON.parse(raw); } catch (e) { log("[CraneLite] manifest parse error: " + String(e)); }
-      }
+      parsed = safe(function () {
+        var data = cls("NSData").dataWithContentsOfFile_(p);
+        if (!data) return null;
+        return cls("NSJSONSerialization").JSONObjectWithData_options_error_(data, 0, 0);
+      }, null);
     }
 
     if (parsed && Array.isArray(parsed.containers) && parsed.containers.length > 0 && parsed.active) {
@@ -589,6 +671,71 @@
     return created && exists;
   }
 
+  function swapAppGroups(meta, fromSlotId, toSlotId) {
+    var groups = meta.appGroups || [];
+    if (!groups.length) return { swapped: 0, total: 0 };
+    var fm = fmObj();
+    var swapped = 0;
+
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      if (!g || !g.path || !safe(function () { return !!fm.fileExistsAtPath_(g.path); }, false)) continue;
+
+      var curGSlot = groupSlotDir(meta.dataPath, fromSlotId, g.id);
+      if (!ensureDir(curGSlot)) {
+        log("[CraneLite] group slot ensureDir failed: " + g.id);
+        continue;
+      }
+
+      var liveItems = listDirEntries(g.path);
+      var groupFailed = false;
+      for (var j = 0; j < liveItems.length; j++) {
+        var entry = liveItems[j];
+        if (isProtectedEntry(entry)) continue;
+        if (!moveItem(g.path + "/" + entry, curGSlot + "/" + entry)) {
+          log("[CraneLite] group stash skipped (read-only?): " + g.id + "/" + entry);
+          groupFailed = true;
+          break;
+        }
+      }
+      if (groupFailed) continue;
+
+      var dstGSlot = groupSlotDir(meta.dataPath, toSlotId, g.id);
+      if (safe(function () { return !!fm.fileExistsAtPath_(dstGSlot); }, false)) {
+        var dstItems = listDirEntries(dstGSlot);
+        for (var k = 0; k < dstItems.length; k++) {
+          var dEntry = dstItems[k];
+          if (isProtectedEntry(dEntry)) continue;
+          moveItem(dstGSlot + "/" + dEntry, g.path + "/" + dEntry);
+        }
+      }
+      swapped++;
+    }
+    return { swapped: swapped, total: groups.length };
+  }
+
+  function wipeAppGroups(meta) {
+    var groups = meta.appGroups || [];
+    if (!groups.length) return 0;
+    var fm = fmObj();
+    var wiped = 0;
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      if (!g || !g.path || !safe(function () { return !!fm.fileExistsAtPath_(g.path); }, false)) continue;
+      var liveItems = listDirEntries(g.path);
+      var ok = true;
+      for (var j = 0; j < liveItems.length; j++) {
+        var entry = liveItems[j];
+        if (isProtectedEntry(entry)) continue;
+        if (!removeItem(g.path + "/" + entry)) {
+          ok = false;
+        }
+      }
+      if (ok) wiped++;
+    }
+    return wiped;
+  }
+
   function performContainerSwap(meta, targetId) {
     var dataPath = meta.dataPath;
     var m = readManifest(dataPath);
@@ -603,12 +750,17 @@
     }
     if (!target) return { ok: false, msg: "Container not found" };
 
-    var curSlot = slotsDir(dataPath) + "/" + m.active;
+    var prevActive = m.active;
+    var curSlot = slotsDir(dataPath) + "/" + prevActive;
     if (!ensureDir(curSlot)) return { ok: false, msg: "Failed to create slot" };
 
     var fm = fmObj();
-    for (var d = 0; d < MANAGED_DIRS.length; d++) {
-      var dirName = MANAGED_DIRS[d];
+    var liveEntries = listDirEntries(dataPath);
+    if (liveEntries.length === 0) liveEntries = MANAGED_DIRS.slice();
+
+    for (var d = 0; d < liveEntries.length; d++) {
+      var dirName = liveEntries[d];
+      if (isProtectedEntry(dirName)) continue;
       var livePath = dataPath + "/" + dirName;
       var stashPath = curSlot + "/" + dirName;
       if (safe(function () { return !!fm.fileExistsAtPath_(livePath); }, false)) {
@@ -622,8 +774,10 @@
     var dstSlot = slotsDir(dataPath) + "/" + targetId;
     var hasSlot = safe(function () { return !!fm.fileExistsAtPath_(dstSlot); }, false);
     if (hasSlot) {
-      for (var d2 = 0; d2 < MANAGED_DIRS.length; d2++) {
-        var dn = MANAGED_DIRS[d2];
+      var slotEntries = listDirEntries(dstSlot);
+      for (var d2 = 0; d2 < slotEntries.length; d2++) {
+        var dn = slotEntries[d2];
+        if (isProtectedEntry(dn)) continue;
         var sp = dstSlot + "/" + dn;
         var lp = dataPath + "/" + dn;
         if (safe(function () { return !!fm.fileExistsAtPath_(sp); }, false)) {
@@ -633,13 +787,16 @@
     }
     createFreshStandardDirs(dataPath);
 
+    var gRes = swapAppGroups(meta, prevActive, targetId);
+
     m.active = targetId;
     if (!writeManifest(dataPath, m)) {
       return { ok: false, msg: "Swapped, but manifest save failed" };
     }
 
-    log("[CraneLite] switched " + meta.bid + " -> " + target.name + " (" + targetId + ")");
-    return { ok: true, msg: "Switched to " + target.name, manifest: m };
+    log("[CraneLite] switched " + meta.bid + " -> " + target.name + " (" + targetId + ") groups=" + gRes.swapped + "/" + gRes.total);
+    var suffix = gRes.swapped > 0 ? (" (+" + gRes.swapped + " groups)") : "";
+    return { ok: true, msg: "Switched to " + target.name + suffix, manifest: m };
   }
 
   function switchContainerAsync(meta, targetId, cb) {
@@ -651,7 +808,7 @@
       return;
     }
     var killed = killAppProcess(meta.bid);
-    after(killed ? 0.35 : 0.05, function () {
+    after(killed ? 0.6 : 0.08, function () {
       var res = safe(function () { return performContainerSwap(meta, targetId); }, { ok: false, msg: "Switch failed" });
       cb(res);
     });
@@ -690,18 +847,23 @@
     }
 
     var killed = killAppProcess(meta.bid);
-    after(killed ? 0.35 : 0.05, function () {
+    after(killed ? 0.6 : 0.08, function () {
       var res = safe(function () {
         var fm = fmObj();
-        for (var d = 0; d < MANAGED_DIRS.length; d++) {
-          var livePath = dataPath + "/" + MANAGED_DIRS[d];
+        var liveEntries = listDirEntries(dataPath);
+        if (liveEntries.length === 0) liveEntries = MANAGED_DIRS.slice();
+        for (var d = 0; d < liveEntries.length; d++) {
+          var dn = liveEntries[d];
+          if (isProtectedEntry(dn)) continue;
+          var livePath = dataPath + "/" + dn;
           if (safe(function () { return !!fm.fileExistsAtPath_(livePath); }, false)) {
             removeItem(livePath);
           }
         }
         createFreshStandardDirs(dataPath);
-        log("[CraneLite] reset active container for " + meta.bid);
-        return { ok: true, msg: "Active container wiped fresh" };
+        var wipedGroups = wipeAppGroups(meta);
+        log("[CraneLite] reset active container for " + meta.bid + " groupsWiped=" + wipedGroups);
+        return { ok: true, msg: wipedGroups > 0 ? ("Container + " + wipedGroups + " groups wiped") : "Active container wiped fresh" };
       }, { ok: false, msg: "Reset failed" });
       cb(res);
     });
@@ -715,6 +877,7 @@
     if (targetId === "default") return { ok: false, msg: "Cannot delete Default" };
 
     removeItem(slotsDir(dataPath) + "/" + targetId);
+    removeItem(groupsRootDir(dataPath) + "/" + targetId);
     var next = [];
     for (var i = 0; i < m.containers.length; i++) {
       if (m.containers[i].id !== targetId) next.push(m.containers[i]);
