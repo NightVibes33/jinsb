@@ -1,0 +1,40 @@
+{
+  "id": "com.nightvibes33.noisland",
+  "name": "NoIslandActivities 🏝️",
+  "version": "1.0.7",
+  "author": "ZYN",
+  "description": "Disables Dynamic Island Live Activities and expanding Island pop-ups on iOS 27 until the next respring.\n\nNote: Affects the flashlight and any other controls that expand into the Dynamic Island.\nCopyright © 2027 ZYN (NightVibes33)",
+  "section": "System",
+  "prefs": [
+    {
+      "key": "hideWindow",
+      "title": "Hide Dynamic Island windows (recommended)",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "hideContainer",
+      "title": "Hide Dynamic Island pill & Live Activities",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "hideCurtain",
+      "title": "Hide black sensor curtain",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "restoreOnSwitchOff",
+      "title": "Restore immediately when switched off",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "Disables Dynamic Island activities & pop-ups in SpringBoard memory only. Respring to restore normal behavior.\n\nCopyright © 2027 ZYN (NightVibes33). All rights reserved. Unauthorized copying, modification, redistribution, or rebranding of this tweak or its source code is strictly prohibited without prior written permission."
+    }
+  ],
+  "changelog": "Added full All Rights Reserved copyright notice (description, Settings footer, and JS header) and Terser minified/mangled JS bundle.",
+  "script": "/* NoIslandActivities 🏝️ v1.0.7 — Copyright © 2027 ZYN (NightVibes33). All rights reserved.\n * Unauthorized copying, modification, redistribution, or rebranding of this tweak\n * or its source code is strictly prohibited without prior written permission. */\n(()=>{const e=[\"SBSystemApertureContainerView\",\"SBSystemApertureView\",\"_SBSystemApertureGainMapView\"],t=[\"_SBSystemApertureMagiciansCurtainView\",\"SBSystemApertureMagiciansCurtainView\"],o=[\"SBSystemApertureWindow\",\"SBSystemApertureCurtainWindow\"];let n=!0,i=!1,s=!1;function r(e,t){if(e){try{Boolean(e.isHidden())!==t&&e.setHidden_(t)}catch(e){}try{const o=t?0:1;Math.abs(Number(e.alpha())-o)>.001&&e.setAlpha_(o)}catch(e){}try{const o=e.layer();if(o){Boolean(o.isHidden())!==t&&o.setHidden_(t);const e=t?0:1;Math.abs(Number(o.opacity())-e)>.001&&o.setOpacity_(e)}}catch(e){}}}function c(e,t,o){if(e&&!(o>4)){r(e,t);try{const n=e.subviews();if(!n)return;for(const e of n)c(e,t,o+1)}catch(e){}}}function a(n){const s=n&&!!pref(\"hideWindow\"),a=n&&!!pref(\"hideContainer\"),f=n&&!!pref(\"hideCurtain\"),d=!!pref(\"restoreOnSwitchOff\");if(!n&&!d)return;let l=0,u=0,p=0;for(const e of o)if(cls(e))for(const t of views(e)){if(p++,!i){let e=[];try{for(const o of t.subviews()||[])e.push(String(o.class()))}catch(e){}try{log(\"[NoIsland] win\",String(t.class()),\"frame:\",t.frame(),\"hidden:\",t.isHidden(),\"subs:\",e.join(\",\"))}catch(e){}}if(s||!n&&d){c(t,s,0);try{Boolean(t.isUserInteractionEnabled())!==!s&&t.setUserInteractionEnabled_(!s)}catch(e){}try{const e=t.rootViewController();e&&e.view()&&c(e.view(),s,0)}catch(e){}}}for(const t of e)if(cls(t))for(const e of views(t))l++,r(e,a);for(const e of t)if(cls(e))for(const t of views(e))u++,r(t,f);i||(i=!0,log(\"[NoIsland] 1.0.7\",device.model,\"iOS\",device.system,\"windows:\",p,\"containers:\",l,\"curtains:\",u,\"hideWindow:\",s,\"hooks: 0\"))}function f(e){n&&!s&&(s=!0,after(e,(()=>{s=!1,n&&a(!0)})))}a(n),f(1.5),onPrefs((()=>a(n))),onSwitch((e=>{n=e,a(n)})),\"function\"==typeof onPost&&(onPost(\"com.apple.springboard.lockstate\",(()=>f(.8))),onPost(\"com.apple.springboard.hasBlankedScreen\",(()=>f(.8))))})();"
+}
