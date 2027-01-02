@@ -3,7 +3,7 @@
   "name": "NoIslandActivities 🏝️",
   "version": "1.0.6",
   "author": "ZYN",
-  "description": "Disables Dynamic Island Live Activities and expanding Island pop-ups on iOS 27 until the next respring.",
+  "description": "Disables Dynamic Island Live Activities and expanding Island pop-ups on iOS 27 until the next respring.\n\nNote: Affects the flashlight and any other controls that expand into the Dynamic Island.",
   "section": "System",
   "prefs": [
     {
